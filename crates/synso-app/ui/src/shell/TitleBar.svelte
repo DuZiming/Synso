@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import type { Snippet } from "svelte";
+  import { t } from "../i18n";
 
   // 与 src/lib.rs 的 `TITLEBAR_H` / `TITLEBAR_BTN_W` 保持一致——
   // Windows 的 WM_NCHITTEST 钩子用这两个常量还原原生命中(Snap Layouts)。
@@ -52,7 +53,7 @@
     <button
       data-window-btn
       type="button"
-      aria-label="最小化"
+      aria-label={$t("win.minimize")}
       onclick={onMinimize}
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6 12h12" /></svg>
@@ -60,7 +61,7 @@
     <button
       data-window-btn
       type="button"
-      aria-label="最大化/还原"
+      aria-label={$t("win.maximize")}
       onclick={onToggleMaximize}
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5" /></svg>
@@ -69,7 +70,7 @@
       data-window-btn
       type="button"
       class="close"
-      aria-label="关闭"
+      aria-label={$t("win.close")}
       onclick={onClose}
     >
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" /></svg>

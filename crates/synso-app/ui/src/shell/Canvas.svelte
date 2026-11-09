@@ -82,14 +82,20 @@
     };
   }
 
+  let unsubStore: (() => void) | undefined;
+
   function rebuild(): void {
+    // Drop the previous store's subscription FIRST (final review #3):
+    // its in-flight page could otherwise resolve after this rebuild and
+    // re-point snapStore at the stale store.
+    unsubStore?.();
     const store = createBrowseStore(
       mode === "search"
         ? makeSearchFetcher(query)
         : makeBrowseFetcher(scopeOf(snap.current), sort),
     );
     snapStore = store;
-    store.subscribe(() => {
+    unsubStore = store.subscribe(() => {
       snapStore = store; // snapshot identity churn triggers the deriveds
     });
     store.ensure(0, 40);
@@ -165,6 +171,7 @@
     window.addEventListener("keydown", onKey);
     return () => {
       unNav();
+      unsubStore?.();
       window.removeEventListener("keydown", onKey);
       clearTimeout(searchTimer);
     };

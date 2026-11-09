@@ -49,15 +49,21 @@ export function createBrowseStore(fetchPage: FetchPage): BrowseStore {
   };
 
   function residentWindow(start: number, end: number): void {
-    // Widest cached run covering as much of [start, end) as possible.
+    // Publish only the CONTIGUOUS cached run forward from the first
+    // cached page at-or-before the asked range — a missing middle page
+    // ends the window (never skip a hole: rows would render at wrong
+    // absolute positions in a sorted list).
     let first = Math.floor(start / PAGE);
     while (first > 0 && cache.has(first - 1)) first -= 1;
-    let last = Math.floor(Math.max(start, end - 1) / PAGE);
-    while (cache.has(last + 1)) last += 1;
+    if (!cache.has(first)) {
+      // Nothing resident before/inside the range; keep the old snapshot.
+      return;
+    }
     const items: BrowseItem[] = [];
-    for (let p = first; p <= last; p++) {
-      const rows = cache.get(p);
-      if (rows) items.push(...rows);
+    let p = first;
+    while (cache.has(p)) {
+      items.push(...(cache.get(p) as BrowseItem[]));
+      p += 1;
     }
     commit({ ...snap, items, offset: first * PAGE });
   }

@@ -4,6 +4,7 @@
   import { t } from "../i18n";
   import { humanBytes } from "../lib/format";
   import { formatStats } from "../lib/statsFormat";
+  import { pollDue } from "../lib/pollGate";
   import { libraryStats, listVolumes } from "../lib/tauri";
   import type { LibraryStats, VolumeInfo } from "../lib/types";
 
@@ -46,9 +47,21 @@
     }
   }
 
+  let lastPoll = 0;
+
   onMount(() => {
     void refresh();
-    const timer = setInterval(() => void refresh(), 10_000);
+    lastPoll = Date.now();
+    // Poll gate (final review #1): a running scan holds the store mutex
+    // for its whole walk — polling library_stats then parks async-runtime
+    // workers one by one until every command stalls. Event refreshes
+    // (scan-finished) still fire and carry the fresh numbers.
+    const timer = setInterval(() => {
+      if (pollDue(scanning, lastPoll, Date.now())) {
+        lastPoll = Date.now();
+        void refresh();
+      }
+    }, 2_000);
     const unsubs = [
       listen<{ done: number }>("scan-progress", ({ payload }) => {
         scanning = true;

@@ -187,7 +187,7 @@ pub(crate) struct BrowseCache {
 }
 
 impl BrowseCache {
-    const CAP: usize = 4;
+    const CAP: usize = 8;
 
     pub(crate) fn new() -> BrowseCache {
         BrowseCache {
@@ -195,6 +195,11 @@ impl BrowseCache {
         }
     }
 
+    /// Returns the sorted vector for (scope, sort), building it under the
+    /// given read guard when the cache is cold or the epoch moved. The
+    /// hot read guard is held for the whole build on a miss (~100-200ms
+    /// at 1.8M files, rare: once per scope/sort per mutation) — steady
+    /// state is a lock-free epoch compare.
     /// Returns the sorted vector for (scope, sort), building it under the
     /// given read guard when the cache is cold or the epoch moved. The
     /// hot read guard is held for the whole build on a miss (~100-200ms
@@ -211,15 +216,24 @@ impl BrowseCache {
         let mut guard = crate::engine::lock_unpoisoned(&self.inner);
         if let Some((cached_epoch, v)) = guard.get(&key) {
             if *cached_epoch == epoch {
-                return Arc::clone(v);
+                // LRU touch: re-insert so the entry reads as most-recent
+                // (Map order is the eviction order).
+                let v = Arc::clone(v);
+                guard.remove(&key);
+                guard.insert(key, (epoch, Arc::clone(&v)));
+                return v;
             }
         }
         let v = Arc::new(build_sorted(hot, scope, sort));
-        // Bound: few (scope, sort) combinations exist (~40), but each
-        // vector is 4 bytes × file count — cap by clearing rather than
-        // LRU bookkeeping; a scope switch rebuild is one sort.
+        // True LRU: evict the single OLDEST entry past the cap (the rail
+        // + canvas keep 5-6 live keys; clearing wholesale would storm-
+        // rebuild ~1.8M-slot vectors on every 30s count refresh — final
+        // review #4). 8 × 7MB at 1.8M files is noise against the 800MB
+        // display budget.
         if guard.len() >= Self::CAP {
-            guard.clear();
+            if let Some(oldest) = guard.keys().next().cloned() {
+                guard.remove(&oldest);
+            }
         }
         guard.insert(key, (epoch, Arc::clone(&v)));
         v
@@ -337,6 +351,35 @@ mod tests {
             format!("素材{}婚礼{}报告 v2.pdf", MAIN_SEPARATOR, MAIN_SEPARATOR)
         );
         assert_eq!(report.ext.as_deref(), Some("pdf"));
+    }
+
+    #[test]
+    fn recently_touched_key_survives_later_inserts() {
+        // The rail + canvas hold 5-6 live (scope, sort) keys; a
+        // clear-on-full cache would storm-rebuild them every 30s count
+        // refresh. LRU semantics: a TOUCHED key outlives later inserts.
+        let (_keep, hot) = fixture();
+        let cache = BrowseCache::new();
+        let sort = BrowseSort { key: BrowseSortKey::Name, desc: false };
+        let scope = |t: ExtKind| BrowseScope::ByType { t };
+        // Fill 5 distinct keys (the shipped working set).
+        for t in [ExtKind::Image, ExtKind::Video, ExtKind::Audio, ExtKind::Doc, ExtKind::Other] {
+            cache.get_or_build(&hot, &scope(t), &sort);
+        }
+        // Touch Image (it becomes most-recent), then insert one more key
+        // (a second sort axis) — under clear-on-full the touch is lost.
+        let a1 = cache.get_or_build(&hot, &scope(ExtKind::Image), &sort);
+        let other_sort = BrowseSort { key: BrowseSortKey::Mtime, desc: false };
+        // Enough churn after the touch that a clear-on-full policy would
+        // have wiped the touched entry (5 more distinct keys).
+        for t in [ExtKind::Image, ExtKind::Video, ExtKind::Audio, ExtKind::Doc, ExtKind::Other] {
+            cache.get_or_build(&hot, &scope(t), &other_sort);
+        }
+        let a2 = cache.get_or_build(&hot, &scope(ExtKind::Image), &sort);
+        assert!(
+            std::sync::Arc::ptr_eq(&a1, &a2),
+            "a touched key must survive later inserts (LRU, not clear-all)"
+        );
     }
 
     #[test]

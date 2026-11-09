@@ -218,6 +218,12 @@ fn dev_autoscan(app: &tauri::App) {
 /// `ui/src/shell/TitleBar.svelte` (`TITLEBAR_H`).
 #[cfg(windows)]
 pub const TITLEBAR_H: f32 = 40.0;
+/// Reserved band LEFT of the three window buttons for trailing TitleBar
+/// controls (the quick-search button): the hit-test leaves it to the
+/// webview so clicks there don't turn into window drags (final review
+/// #2). Keep in sync with TitleBar's trailing slot width budget.
+#[cfg(windows)]
+pub const TITLEBAR_TRAILING_W: f32 = 160.0;
 /// One title-bar window button width in CSS px — sync with
 /// `ui/src/shell/TitleBar.svelte` (`TITLEBAR_BTN_W`).
 #[cfg(windows)]
@@ -295,9 +301,15 @@ mod win_hittest {
                 let scale = dpi as f32 / 96.0;
                 let bar_h = (super::TITLEBAR_H * scale) as i32;
                 let btn_w = (super::TITLEBAR_BTN_W * scale) as i32;
-                if let Some(hit) =
-                    classify(x - rect.left, y - rect.top, rect.right - rect.left, bar_h, btn_w)
-                {
+                let trail_w = (super::TITLEBAR_TRAILING_W * scale) as i32;
+                if let Some(hit) = classify(
+                    x - rect.left,
+                    y - rect.top,
+                    rect.right - rect.left,
+                    bar_h,
+                    btn_w,
+                    trail_w,
+                ) {
                     return LRESULT(hit as isize);
                 }            }
         }
@@ -306,8 +318,17 @@ mod win_hittest {
 
     /// Pure geometry → hit code. `None` = not ours (below the title bar or
     /// outside the window): fall through to the default handler so the
-    /// webview keeps normal mouse behavior.
-    fn classify(local_x: i32, local_y: i32, width: i32, bar_h: i32, btn_w: i32) -> Option<u32> {
+    /// webview keeps normal mouse behavior. `trail_w` is the reserved
+    /// control band left of the window buttons (quick-search et al.) —
+    /// the webview owns it, or its clicks become drags.
+    fn classify(
+        local_x: i32,
+        local_y: i32,
+        width: i32,
+        bar_h: i32,
+        btn_w: i32,
+        trail_w: i32,
+    ) -> Option<u32> {
         if local_x < 0 || local_y < 0 || local_y >= bar_h {
             return None;
         }
@@ -318,6 +339,9 @@ mod win_hittest {
         }
         if local_x >= width - 3 * btn_w {
             return Some(HTCLIENT); // min/close: the webview owns them
+        }
+        if local_x >= width - 3 * btn_w - trail_w {
+            return Some(HTCLIENT); // trailing controls: the webview owns them
         }
         Some(HTCAPTION)
     }
@@ -330,28 +354,39 @@ mod win_hittest {
         // [0,862) caption · [862,908) min · [908,954) max · [954,1000) close
         #[test]
         fn caption_in_bar_left_of_buttons() {
-            assert_eq!(classify(10, 10, 1000, 40, 46), Some(HTCAPTION));
-            assert_eq!(classify(500, 39, 1000, 40, 46), Some(HTCAPTION));
+            assert_eq!(classify(10, 10, 1000, 40, 46, 160), Some(HTCAPTION));
+            assert_eq!(classify(500, 39, 1000, 40, 46, 160), Some(HTCAPTION));
         }
 
         #[test]
         fn max_button_band_is_htmaxbutton() {
-            assert_eq!(classify(908, 10, 1000, 40, 46), Some(HTMAXBUTTON));
-            assert_eq!(classify(920, 5, 1000, 40, 46), Some(HTMAXBUTTON));
-            assert_eq!(classify(953, 39, 1000, 40, 46), Some(HTMAXBUTTON));
+            assert_eq!(classify(908, 10, 1000, 40, 46, 160), Some(HTMAXBUTTON));
+            assert_eq!(classify(920, 5, 1000, 40, 46, 160), Some(HTMAXBUTTON));
+            assert_eq!(classify(953, 39, 1000, 40, 46, 160), Some(HTMAXBUTTON));
         }
 
         #[test]
         fn min_and_close_buttons_stay_client() {
-            assert_eq!(classify(870, 10, 1000, 40, 46), Some(HTCLIENT));
-            assert_eq!(classify(980, 10, 1000, 40, 46), Some(HTCLIENT));
+            assert_eq!(classify(870, 10, 1000, 40, 46, 160), Some(HTCLIENT));
+            assert_eq!(classify(980, 10, 1000, 40, 46, 160), Some(HTCLIENT));
+        }
+
+        #[test]
+        fn trailing_controls_band_stays_client() {
+            // The trailing slot (quick-search button) sits left of the
+            // three window buttons; the native hit-test must NOT claim
+            // it as caption or the click becomes a window drag.
+            assert_eq!(classify(1000 - 3 * 46 - 10, 10, 1000, 40, 46, 160), Some(HTCLIENT));
+            assert_eq!(classify(1000 - 3 * 46 - 155, 20, 1000, 40, 46, 160), Some(HTCLIENT));
+            // Just left of the trailing band is still caption.
+            assert_eq!(classify(1000 - 3 * 46 - 165, 10, 1000, 40, 46, 160), Some(HTCAPTION));
         }
 
         #[test]
         fn below_bar_and_outside_fall_through() {
-            assert_eq!(classify(500, 40, 1000, 40, 46), None);
-            assert_eq!(classify(500, 400, 1000, 40, 46), None);
-            assert_eq!(classify(-5, 10, 1000, 40, 46), None);
+            assert_eq!(classify(500, 40, 1000, 40, 46, 160), None);
+            assert_eq!(classify(500, 400, 1000, 40, 46, 160), None);
+            assert_eq!(classify(-5, 10, 1000, 40, 46, 160), None);
         }
     }
 }

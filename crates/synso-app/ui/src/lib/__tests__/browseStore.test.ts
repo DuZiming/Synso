@@ -79,6 +79,38 @@ describe("createBrowseStore", () => {
     assert.equal(s.snapshot.items.length, before, "old items survive the failure");
   });
 
+  it("空洞:中间页缺失时只发布连续段,不得错位", async () => {
+    let failOffset = -1;
+    const fetcher = (o: number, l: number) =>
+      o === failOffset
+        ? Promise.reject(new Error("boom"))
+        : Promise.resolve(pageOf(o, l));
+    const s = createBrowseStore(fetcher);
+    // 先齐页 0..3
+    s.ensure(0, 200);
+    await settle();
+    assert.isAtLeast(s.snapshot.items.length, 200);
+    // 换源重置后制造空洞:页 0,1,3 成功、页 2(offset 100)失败
+    s.reset();
+    failOffset = 100;
+    const fetcher2 = (o: number, l: number) =>
+      o === 100
+        ? Promise.reject(new Error("boom"))
+        : Promise.resolve(pageOf(o, l));
+    // 直接再开一个 store 更简单可控
+    const s2 = createBrowseStore(fetcher2);
+    s2.ensure(0, 200);
+    await settle();
+    await settle();
+    // 对齐不变式:发布的任何窗口都必须 items[i] === 绝对第 offset+i 行
+    // ——旧实现跳过空洞把页 3 的行顶到页 2 的位置(items[99] 是 f249)
+    const { items, offset } = s2.snapshot;
+    assert.isAtLeast(items.length, 1);
+    for (let i = 0; i < items.length; i++) {
+      assert.equal(items[i].name, `f${offset + i}.txt`, `row ${i} must align`);
+    }
+  });
+
   it("reset:换数据源清缓存并回到第 0 页", async () => {
     const fetcher = vi.fn((o: number, l: number) => Promise.resolve(pageOf(o, l)));
     const s = createBrowseStore(fetcher);

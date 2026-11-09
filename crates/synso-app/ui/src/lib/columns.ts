@@ -31,9 +31,13 @@ export function loadColumns(): ColId[] {
     const cols = parsed.filter(
       (c): c is ColId => typeof c === "string" && KNOWN.has(c),
     );
-    // Must be a permutation of ALL known ids (v1 hides nothing the user
-    // did not explicitly reorder); partial arrays are treated as corrupt.
-    if (cols.length !== DEFAULT_COLUMNS.length) return defaultColumns();
+    // Accept any SUBSET in any order (hidden columns stay hidden across
+    // restarts — the 配置列 popover's whole point), as long as every id
+    // is known and none repeats; the name column can even be hidden.
+    const unique = new Set(cols);
+    if (unique.size !== cols.length || cols.length < 1) {
+      return defaultColumns();
+    }
     return cols;
   } catch {
     return defaultColumns();

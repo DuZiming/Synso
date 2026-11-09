@@ -98,6 +98,11 @@ const en = {
     kindAudio: "audio",
     kindDoc: "document",
   },
+  win: {
+    minimize: "Minimize",
+    maximize: "Maximize/restore",
+    close: "Close",
+  },
   status: {
     indexed: "Indexed",
     indexing: "Indexing",

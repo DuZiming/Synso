@@ -99,6 +99,11 @@ const zh: Dict = {
     kindAudio: "音频",
     kindDoc: "文档",
   },
+  win: {
+    minimize: "最小化",
+    maximize: "最大化/还原",
+    close: "关闭",
+  },
   status: {
     indexed: "索引",
     indexing: "索引中",

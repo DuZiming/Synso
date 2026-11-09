@@ -41,9 +41,21 @@ describe("columns", () => {
     assert.deepEqual(loadColumns(), DEFAULT_COLUMNS);
   });
 
-  it("非法数组回默认(未知列名/非数组)", () => {
-    localStorage.setItem("synso.cols.v1", JSON.stringify(["bogus", "name"]));
+  it("子集往返:隐藏列在重启后保持隐藏", () => {
+    saveColumns(["name", "path", "size", "mtime"]);
+    assert.deepEqual(loadColumns(), ["name", "path", "size", "mtime"]);
+  });
+
+  it("空数组与重复列名回默认", () => {
+    saveColumns([]);
     assert.deepEqual(loadColumns(), DEFAULT_COLUMNS);
+    saveColumns(["name", "name", "path"]);
+    assert.deepEqual(loadColumns(), DEFAULT_COLUMNS);
+  });
+
+  it("未知列名被剔除(其余子集照常生效);非数组回默认", () => {
+    localStorage.setItem("synso.cols.v1", JSON.stringify(["bogus", "name"]));
+    assert.deepEqual(loadColumns(), ["name"]);
     localStorage.setItem("synso.cols.v1", JSON.stringify("just a string"));
     assert.deepEqual(loadColumns(), DEFAULT_COLUMNS);
   });
