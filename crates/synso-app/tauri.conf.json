@@ -16,7 +16,8 @@
         "width": 1000,
         "height": 700,
         "minWidth": 760,
-        "minHeight": 520
+        "minHeight": 520,
+        "decorations": false
       },
       {
         "label": "quick",

@@ -9,6 +9,9 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 // "quick" webview in tauri.conf.json) build as separate entries.
 export default defineConfig({
   plugins: [svelte()],
+  // vitest 下把 `svelte` 解析到客户端入口(node 条件默认给 server 版,
+  // mount() 不可用)——svelte 官方测试文档的推荐配置
+  resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,
   clearScreen: false,
   server: {
     port: 1420,
@@ -26,5 +29,8 @@ export default defineConfig({
         quick: fileURLToPath(new URL("./quick.html", import.meta.url)),
       },
     },
+  },
+  test: {
+    environment: "jsdom",
   },
 });
