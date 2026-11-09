@@ -616,7 +616,7 @@
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 6px;
-    box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+    box-shadow: var(--shadow-lift);
   }
 
   .ctx-menu button {

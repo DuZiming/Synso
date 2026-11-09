@@ -73,3 +73,10 @@
 .num {
   font-variant-numeric: tabular-nums;
 }
+
+/* Glass surfaces' interactive children get a visible focus ring (the
+ * reduced-motion media query needs nothing here — focus is not motion). */
+.glass :where(button, select, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
