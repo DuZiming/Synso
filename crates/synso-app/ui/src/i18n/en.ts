@@ -45,6 +45,16 @@ const en = {
     flame: "Capacity map",
     settings: "Settings",
   },
+  list: {
+    colName: "Name",
+    colPath: "Path",
+    colExt: "Type",
+    colSize: "Size",
+    colMtime: "Modified",
+    aria: "File list",
+    empty: "No files here yet",
+    sortBy: "Click to sort",
+  },
   status: {
     indexed: "Indexed",
     indexing: "Indexing",

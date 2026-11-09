@@ -46,6 +46,16 @@ const zh: Dict = {
     flame: "容量地图",
     settings: "设置",
   },
+  list: {
+    colName: "文件名",
+    colPath: "路径",
+    colExt: "格式",
+    colSize: "大小",
+    colMtime: "修改时间",
+    aria: "文件列表",
+    empty: "这里还没有文件",
+    sortBy: "点击排序",
+  },
   status: {
     indexed: "索引",
     indexing: "索引中",
