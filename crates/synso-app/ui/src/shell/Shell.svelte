@@ -10,6 +10,7 @@
   import DedupView from "../dedup/DedupView.svelte";
   import FlameView from "../flame/FlameView.svelte";
   import SettingsView from "../settings/SettingsView.svelte";
+  import StatusBar from "./StatusBar.svelte";
 
   // App shell (v1 UI plan 1 · Task 5, spec §5): the three-column frame —
   // TitleBar on top, LeftRail / canvas / detail floating on the light
@@ -92,9 +93,7 @@
     </aside>
   </div>
 
-  <footer class="statusbar glass">
-    <span>{$t("shell.statusSoon")}</span>
-  </footer>
+  <StatusBar />
 </div>
 
 <style>
@@ -124,17 +123,6 @@
     border-radius: var(--radius-m);
     padding: 11px 12px;
     overflow: hidden auto;
-  }
-  .statusbar {
-    flex-shrink: 0;
-    height: 30px;
-    margin: 0 10px 10px;
-    border-radius: 11px;
-    display: flex;
-    align-items: center;
-    padding: 0 14px;
-    font-size: 10.5px;
-    color: var(--text-3);
   }
   .soon {
     color: var(--text-3);
