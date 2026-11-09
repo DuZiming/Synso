@@ -1,27 +1,79 @@
+/* ============================================================================
+ * Synso 视觉令牌 · 悬浮毛玻璃系统(spec §4,2026-11-10 v1 UI 重设计)
+ *
+ * 隐喻:整窗是一片有颜色的"光域"(见 .light-field),所有面板是离地
+ * 悬浮的玻璃砖(.glass)——彼此有间距、脚下有投影、上缘有高光。
+ * v1 以亮色立身:dark 媒体查询保留全部变量名,值暂同亮色。
+ * 旧变量名(--panel/--muted/--border/--warm/--cold)保留为别名,
+ * 旧组件(设置/向导/查重)不改样式即可继续编译运行。
+ * ========================================================================== */
+
 :root {
-  color-scheme: light dark;
-  --bg: #f6f7f9;
-  --panel: #ffffff;
-  --text: #1c2330;
-  --muted: #667085;
-  --accent: #2563eb;
-  --border: #e3e6ea;
-  --warm: #15803d;
-  --cold: #b45309;
+  /* v1 亮色基准:系统控件(滚动条/表单)按亮色渲染 */
+  color-scheme: light;
+
+  /* 基面 */
+  --bg: #eef1f5; /* 光域底色(实色;光斑由 .light-field 叠加) */
+  --panel: rgba(255, 255, 255, 0.82); /* 旧组件的"实心面板"别名(近玻璃白) */
+
+  /* 强调:青瓷绿系 */
+  --accent: #2e8a76;
+  --accent-strong: #1f6455;
+  --accent-soft: rgba(46, 138, 118, 0.14);
+
+  /* 警示:暖赭(浪费空间/占用高) */
+  --warn: #c9825f;
+
+  /* 文字三级 */
+  --text: #2b323c;
+  --text-2: #59626d;
+  --text-3: #8b95a0;
+
+  /* 玻璃 */
+  --border-glass: rgba(255, 255, 255, 0.65);
+  --blur-glass: 26px;
+  --shadow-lift:
+    0 10px 34px rgba(28, 40, 56, 0.13),
+    0 2px 6px rgba(28, 40, 56, 0.06);
+
+  /* 圆角三级 */
+  --radius-s: 9px;
+  --radius-m: 13px;
+  --radius-l: 16px;
+
+  /* ---- 旧变量别名(勿在新代码中使用) ---- */
+  --muted: var(--text-2);
+  --border: rgba(43, 50, 60, 0.12);
+  --warm: var(--accent-strong);
+  --cold: var(--warn);
   --error: #b91c1c;
 }
 
+/* dark 结构保留;v1 亮色基准,值暂同亮色(spec §4"不做暗色皮肤") */
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14171c;
-    --panel: #1d2129;
-    --text: #e6e9ee;
-    --muted: #9aa3b2;
-    --accent: #3b82f6;
-    --border: #2b313b;
-    --warm: #4ade80;
-    --cold: #fbbf24;
-    --error: #f87171;
+    --bg: #eef1f5;
+    --panel: rgba(255, 255, 255, 0.82);
+    --accent: #2e8a76;
+    --accent-strong: #1f6455;
+    --accent-soft: rgba(46, 138, 118, 0.14);
+    --warn: #c9825f;
+    --text: #2b323c;
+    --text-2: #59626d;
+    --text-3: #8b95a0;
+    --border-glass: rgba(255, 255, 255, 0.65);
+    --blur-glass: 26px;
+    --shadow-lift:
+      0 10px 34px rgba(28, 40, 56, 0.13),
+      0 2px 6px rgba(28, 40, 56, 0.06);
+    --radius-s: 9px;
+    --radius-m: 13px;
+    --radius-l: 16px;
+    --muted: var(--text-2);
+    --border: rgba(43, 50, 60, 0.12);
+    --warm: var(--accent-strong);
+    --cold: var(--warn);
+    --error: #b91c1c;
   }
 }
 
