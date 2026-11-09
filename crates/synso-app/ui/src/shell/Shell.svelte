@@ -12,6 +12,7 @@
   import SettingsView from "../settings/SettingsView.svelte";
   import StatusBar from "./StatusBar.svelte";
   import Canvas from "./Canvas.svelte";
+  import DetailPanel from "./DetailPanel.svelte";
   import type { BrowseItem } from "../lib/types";
 
   // App shell (v1 UI plan 1 · Task 5, spec §5): the three-column frame —
@@ -91,9 +92,7 @@
       {/if}
     </main>
 
-    <aside class="detail glass" aria-label={$t("shell.detailSoon")}>
-      <div class="soon">{$t("shell.detailSoon")}</div>
-    </aside>
+    <DetailPanel file={activeItem} />
   </div>
 
   <StatusBar />
@@ -119,18 +118,6 @@
     border-radius: var(--radius-m);
     overflow: hidden auto;
     padding: 10px 12px;
-  }
-  .detail {
-    width: 225px;
-    flex-shrink: 0;
-    border-radius: var(--radius-m);
-    padding: 11px 12px;
-    overflow: hidden auto;
-  }
-  .soon {
-    color: var(--text-3);
-    font-size: 12px;
-    padding: 16px 4px;
   }
   .quick {
     width: 28px;
