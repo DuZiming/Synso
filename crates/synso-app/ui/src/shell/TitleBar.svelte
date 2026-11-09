@@ -1,12 +1,16 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import type { Snippet } from "svelte";
 
   // 与 src/lib.rs 的 `TITLEBAR_H` / `TITLEBAR_BTN_W` 保持一致——
   // Windows 的 WM_NCHITTEST 钩子用这两个常量还原原生命中(Snap Layouts)。
   export const TITLEBAR_H = 40;
   export const TITLEBAR_BTN_W = 46;
 
-  let { title }: { title: string } = $props();
+  let {
+    title,
+    trailing,
+  }: { title: string; trailing?: Snippet } = $props();
 
   // macOS 红绿灯在左:整条左移 80px 让位(Windows/Linux 只留 8px)。
   const isMac =
@@ -39,6 +43,11 @@
   ondblclick={onDoubleClick}
 >
   <span class="title" data-tauri-drag-region>{title}</span>
+  {#if trailing}
+    <div class="trailing">
+      {@render trailing()}
+    </div>
+  {/if}
   <div class="btns">
     <button
       data-window-btn
@@ -92,6 +101,11 @@
     margin-left: auto;
     display: flex;
     height: 100%;
+  }
+  .trailing {
+    display: flex;
+    align-items: center;
+    margin-left: 10px;
   }
   .btns button {
     width: 46px; /* = TITLEBAR_BTN_W */

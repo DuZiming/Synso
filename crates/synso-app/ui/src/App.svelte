@@ -1,27 +1,24 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import {
-    initI18n,
-    changeLang,
-    t,
-    langSetting,
-    type LangSetting,
-  } from "./i18n";
-  import { quickInfo, quickShow, settingsGet } from "./lib/tauri";
-  import Dashboard from "./dashboard/Dashboard.svelte";
+  import { initI18n, t } from "./i18n";
+  import { quickInfo, settingsGet } from "./lib/tauri";
+  import { createNav } from "./lib/nav";
+  import Shell from "./shell/Shell.svelte";
   import Wizard from "./welcome/Wizard.svelte";
 
-  // Routing (Task 14): on mount, settings_get decides wizard vs dashboard
-  // (`first_run_done`). The wizard owns the first scan; its `onfinished`
-  // (fired on scan-finished) flips this view to the dashboard, which then
-  // mounts fresh and reads its own state (Task 16: tabs live there).
+  // Routing (v1 UI plan 1 · Task 5): on mount, settings_get decides
+  // wizard vs shell (`first_run_done`). The wizard owns the first scan;
+  // its `onfinished` flips this view to the shell, which mounts fresh
+  // with its own nav history. The language selector now lives only in
+  // the settings page and the wizard; the shell's TitleBar hosts the
+  // quick-search summon instead of the old top bar.
 
-  let view = $state<"loading" | "wizard" | "dashboard">("loading");
+  let view = $state<"loading" | "wizard" | "shell">("loading");
   // Transient toast (e.g. global shortcut unavailable — Task 15).
   let toast = $state<string | null>(null);
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const langOptions = ["auto", "zh", "en"] as const;
+  const nav = createNav();
 
   function showToast(message: string): void {
     toast = message;
@@ -30,7 +27,7 @@
   }
 
   function wizardFinished(): void {
-    view = "dashboard";
+    view = "shell";
   }
 
   onMount(() => {
@@ -38,11 +35,11 @@
       try {
         await initI18n();
         const settings = await settingsGet();
-        view = settings.first_run_done ? "dashboard" : "wizard";
+        view = settings.first_run_done ? "shell" : "wizard";
       } catch {
-        // Engine unreachable: degrade to the dashboard shell (the tiles
-        // show placeholders) instead of bricking the window on "loading".
-        view = "dashboard";
+        // Engine unreachable: degrade to the shell (the rail keeps its
+        // last counts) instead of bricking the window on "loading".
+        view = "shell";
       }
       // Task 15: when the global shortcut could not be registered at
       // startup (taken or invalid), tell the user about the fallback
@@ -59,43 +56,19 @@
   });
 </script>
 
-<main>
-  <header class="topbar">
-    <h1>{$t("app.title")}</h1>
-    {#if view === "dashboard"}
-      <div class="top-actions">
-        <!-- Task 15 fallback entry: opens the quick window even when the
-             global shortcut is taken (its always-working path). -->
-        <button class="ghost" onclick={() => void quickShow()}>
-          {$t("dashboard.quickSearch")}
-        </button>
-        <select
-          class="lang"
-          aria-label={$t("a11y.langSelect")}
-          value={$langSetting}
-          onchange={(event) =>
-            void changeLang(event.currentTarget.value as LangSetting)}
-        >
-          {#each langOptions as lang (lang)}
-            <option value={lang}>{$t(`lang.${lang}`)}</option>
-          {/each}
-        </select>
-      </div>
-    {/if}
-  </header>
+{#if view === "loading"}
+  <div class="booting"></div>
+{:else if view === "wizard"}
+  <Wizard onfinished={wizardFinished} />
+{:else}
+  <Shell {nav} />
+{/if}
 
-  {#if view === "wizard"}
-    <Wizard onfinished={wizardFinished} />
-  {:else if view === "dashboard"}
-    <Dashboard />
-  {/if}
-
-  {#if toast}
-    <div class="toast" role="status">
-      <span>{toast}</span>
-      <button class="toast-x" aria-label={$t("a11y.dismiss")} onclick={() => (toast = null)}
-        >×</button
-      >
-    </div>
-  {/if}
-</main>
+{#if toast}
+  <div class="toast" role="status">
+    <span>{toast}</span>
+    <button class="toast-x" aria-label={$t("a11y.dismiss")} onclick={() => (toast = null)}
+      >×</button
+    >
+  </div>
+{/if}
