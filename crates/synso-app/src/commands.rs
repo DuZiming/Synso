@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use synso_core::{
-    BrowsePage, BrowseScope, BrowseSort, DedupPage, DedupState, EngineStats, Hit, ParsedQuery,
-    SearchResult, Settings, SizeNode, VolumeInfo,
+    BrowsePage, BrowseScope, BrowseSort, DedupPage, DedupState, EngineStats, Hit, LibraryStats,
+    ParsedQuery, SearchResult, Settings, SizeNode, VolumeInfo,
 };
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
@@ -218,6 +218,18 @@ pub async fn browse(
     limit: u32,
 ) -> Result<BrowsePage, String> {
     Ok(state.engine.browse(scope, sort, offset, limit))
+}
+
+/// The status-bar snapshot (v1 UI plan 1 · Task 4, spec §9): library
+/// shape + hashing progress + last-scan stamp. See `LibraryStats` for
+/// each field's source (live row counts vs cumulative meta counters).
+///
+/// Async (thread-pool — same reason as `browse`): the aggregate is one
+/// full-table pass (tens of ms at 1.8M rows) under the store lock, which
+/// a running scan holds for its whole walk.
+#[tauri::command]
+pub async fn library_stats(state: State<'_, AppState>) -> Result<LibraryStats, String> {
+    Ok(state.engine.library_stats())
 }
 
 /// The engine's own parse of the query, for the quick window's modifier

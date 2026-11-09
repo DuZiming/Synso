@@ -398,6 +398,34 @@ impl Store {
         Ok(())
     }
 
+    /// Library-shape aggregates for the status bar (v1 UI plan 1 · Task 4,
+    /// consumed by `Engine::library_stats`): (files, dir entries, total
+    /// file bytes, rows with a first/sampling hash, rows with a full
+    /// hash). One query over the files table — tens of ms at 1.8M rows.
+    pub fn library_aggregates(
+        &self,
+    ) -> Result<(u64, u64, u64, u64, u64)> {
+        let row = self.conn.query_row(
+            "SELECT
+                (SELECT COUNT(*) FROM files WHERE is_dir = 0),
+                (SELECT COUNT(*) FROM files WHERE is_dir = 1),
+                (SELECT COALESCE(SUM(size), 0) FROM files WHERE is_dir = 0),
+                (SELECT COUNT(hash_first) FROM files WHERE is_dir = 0),
+                (SELECT COUNT(hash_full) FROM files WHERE is_dir = 0)",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, u64>(0)?,
+                    row.get::<_, u64>(1)?,
+                    row.get::<_, u64>(2)?,
+                    row.get::<_, u64>(3)?,
+                    row.get::<_, u64>(4)?,
+                ))
+            },
+        )?;
+        Ok(row)
+    }
+
     /// Reads one `meta` value. Live consumers: the settings persistence
     /// (`crate::settings`).
     pub fn get_meta(&self, key: &str) -> Result<Option<String>> {

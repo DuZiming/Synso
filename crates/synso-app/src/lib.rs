@@ -160,6 +160,7 @@ pub fn run() {
             commands::list_volumes,
             commands::search,
             commands::browse,
+            commands::library_stats,
             commands::parse_preview,
             commands::open_path,
             commands::reveal_path,
