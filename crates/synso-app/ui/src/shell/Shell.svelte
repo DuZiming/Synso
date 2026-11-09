@@ -11,6 +11,8 @@
   import FlameView from "../flame/FlameView.svelte";
   import SettingsView from "../settings/SettingsView.svelte";
   import StatusBar from "./StatusBar.svelte";
+  import Canvas from "./Canvas.svelte";
+  import type { BrowseItem } from "../lib/types";
 
   // App shell (v1 UI plan 1 · Task 5, spec §5): the three-column frame —
   // TitleBar on top, LeftRail / canvas / detail floating on the light
@@ -26,6 +28,7 @@
   // this fresh.
   // svelte-ignore state_referenced_locally
   let snap = $state<NavSnapshot>(nav.snapshot);
+  let activeItem = $state<BrowseItem | null>(null);
 
   onMount(() => {
     const un = nav.subscribe(() => (snap = nav.snapshot));
@@ -82,9 +85,9 @@
       {:else if snap.current.kind === "settings"}
         <SettingsView />
       {:else if snap.current.kind === "tool" && snap.current.tool === "search"}
-        <div class="soon">{$t("shell.searchSoon")}</div>
+        <Canvas {nav} title={titleFor(snap.current)} onselect={(it) => (activeItem = it)} />
       {:else}
-        <div class="soon">{$t("shell.canvasSoon")}</div>
+        <Canvas {nav} title={titleFor(snap.current)} onselect={(it) => (activeItem = it)} />
       {/if}
     </main>
 

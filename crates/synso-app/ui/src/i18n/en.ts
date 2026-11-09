@@ -55,6 +55,18 @@ const en = {
     empty: "No files here yet",
     sortBy: "Click to sort",
   },
+  toolbar: {
+    back: "Back",
+    forward: "Forward",
+    zoom: "Row height",
+    filter: "Filter type",
+  },
+  canvas: {
+    searchPlaceholder: "Search names and paths…",
+    cols: "Configure columns",
+    colUp: "Move up",
+    colDown: "Move down",
+  },
   status: {
     indexed: "Indexed",
     indexing: "Indexing",

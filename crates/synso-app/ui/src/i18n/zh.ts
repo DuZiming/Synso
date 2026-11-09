@@ -56,6 +56,18 @@ const zh: Dict = {
     empty: "这里还没有文件",
     sortBy: "点击排序",
   },
+  toolbar: {
+    back: "后退",
+    forward: "前进",
+    zoom: "行高",
+    filter: "筛选类型",
+  },
+  canvas: {
+    searchPlaceholder: "搜索文件名/路径…",
+    cols: "配置列",
+    colUp: "上移",
+    colDown: "下移",
+  },
   status: {
     indexed: "索引",
     indexing: "索引中",
