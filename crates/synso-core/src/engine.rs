@@ -72,6 +72,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
 
+use crate::browse::{self, BrowsePage, BrowseScope, BrowseSort};
 use crate::dedup::{self, DedupPage, DedupState, DupeGroup, StoredGroup};
 use crate::dimensions::{ColdReader, FileDetail};
 use crate::hotindex::HotIndex;
@@ -233,6 +234,10 @@ pub struct Engine {
     /// Dedup state machine + worker plumbing (Task 9). Threads and the
     /// auto-start timer own `Arc`s of this, never of the engine.
     dedup: Arc<DedupShared>,
+    /// Sorted slot vectors for the library browser (v1 UI plan 1 ·
+    /// Task 3), keyed by (scope, sort) and invalidated by the hot
+    /// index's epoch. See `browse::BrowseCache`.
+    browse_cache: browse::BrowseCache,
     /// In-memory copy of the persisted settings, preheated in [`open`]
     /// and refreshed by [`Engine::set_settings`]. `settings()` serves
     /// this — NEVER the store mutex, which the hot-index load and full
@@ -343,6 +348,7 @@ impl Engine {
             db_path: db_path.to_path_buf(),
             watcher: Mutex::new(None),
             dedup,
+            browse_cache: browse::BrowseCache::new(),
             settings_cache: Mutex::new(initial_settings.clone()),
             tiers: Arc::new(Mutex::new(TierCache::new(initial_settings.memory_policy()))),
             cold: std::sync::Mutex::new(ColdReader::open(db_path)?),
@@ -776,6 +782,26 @@ impl Engine {
     pub fn search(&self, text: &str, offset: u32, limit: u32) -> SearchResult {
         let parsed = query::parse_query(text);
         self.search_parsed(&parsed, offset, limit)
+    }
+
+    /// Sorted, paged library enumeration for the browser home (v1 UI
+    /// plan 1 · Task 3): the whole library or one format bucket, by any
+    /// sort axis, deep-offset safe (an O(1) slice of the cached sorted
+    /// slot vector — see `browse::BrowseCache`). Runs on the HOT index,
+    /// so a running scan never blocks it (the store mutex is not taken;
+    /// the hot read guard is held only for the slice on a cache hit).
+    /// `limit` is clamped to 200. A cold index returns an empty page.
+    pub fn browse(
+        &self,
+        scope: BrowseScope,
+        sort: BrowseSort,
+        offset: u32,
+        limit: u32,
+    ) -> BrowsePage {
+        let limit = limit.min(200);
+        let hot = read_unpoisoned(&self.hot);
+        let sorted = self.browse_cache.get_or_build(&hot, &scope, &sort);
+        browse::page_from(&hot, &sorted, offset, limit)
     }
 
     /// [`Engine::search`] over an already-parsed query (see

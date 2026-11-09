@@ -159,6 +159,7 @@ pub fn run() {
             commands::autostart_set,
             commands::list_volumes,
             commands::search,
+            commands::browse,
             commands::parse_preview,
             commands::open_path,
             commands::reveal_path,

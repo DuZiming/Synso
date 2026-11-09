@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use synso_core::{
-    DedupPage, DedupState, EngineStats, Hit, ParsedQuery, SearchResult, Settings, SizeNode,
-    VolumeInfo,
+    BrowsePage, BrowseScope, BrowseSort, DedupPage, DedupState, EngineStats, Hit, ParsedQuery,
+    SearchResult, Settings, SizeNode, VolumeInfo,
 };
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
@@ -198,6 +198,26 @@ pub async fn search(
     limit: u32,
 ) -> Result<SearchResult, String> {
     Ok(state.engine.search(&q, offset, limit))
+}
+
+/// Sorted, paged library enumeration for the browser home (v1 UI plan 1
+/// · Task 3): whole library or one format bucket, any sort axis,
+/// deep-offset safe. `limit` clamps to 200 in the engine.
+///
+/// Async (thread-pool — same reason as `search`): a cache miss builds
+/// the sorted slot vector under the hot read guard (~100-200ms at
+/// 1.8M files, once per scope/sort after each index mutation), and Tauri
+/// runs sync commands on the main thread — a sync `browse` would freeze
+/// every window for that build.
+#[tauri::command]
+pub async fn browse(
+    state: State<'_, AppState>,
+    scope: BrowseScope,
+    sort: BrowseSort,
+    offset: u32,
+    limit: u32,
+) -> Result<BrowsePage, String> {
+    Ok(state.engine.browse(scope, sort, offset, limit))
 }
 
 /// The engine's own parse of the query, for the quick window's modifier

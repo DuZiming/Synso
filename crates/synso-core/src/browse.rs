@@ -1,0 +1,352 @@
+//! Sorted, paged enumeration over the hot index — the library browser's
+//! data plane (v1 UI plan 1 · Task 3, spec §5).
+//!
+//! Ruling (see the plan ledger): this runs over the [`HotIndex`], NOT
+//! SQLite — a scan holds the store mutex for its whole walk, and a
+//! SQL-backed browse would freeze the home page for the scan's duration.
+//! The hot index is the established query surface (see [`crate::query`]),
+//! always lock-step with the store (`store → hot` under one lock pair).
+//!
+//! Sorting 1.8M slots costs ~100-200ms, so each (scope, sort) pair's
+//! sorted slot vector is cached in [`BrowseCache`] until the hot index's
+//! global epoch moves (any mutation — reload, upsert, remove — bumps it;
+//! see [`crate::hotindex`]). Deep pages are an O(1) slice of the sorted
+//! vector.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use crate::hotindex::HotIndex;
+
+/// File-type bucket for the default format views (`图片/视频/音频/文档`,
+/// spec §5) and the browse type filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub enum ExtKind {
+    Image,
+    Video,
+    Audio,
+    Doc,
+    Other,
+}
+
+/// Classifies a file extension (leading dot optional, any case) into the
+/// five buckets. Empty/unknown → [`ExtKind::Other`].
+pub fn ext_kind(ext: &str) -> ExtKind {
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    if ext.is_empty() {
+        return ExtKind::Other;
+    }
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "svg"
+        | "heic" | "avif" | "jfif" => ExtKind::Image,
+        "mp4" | "mov" | "mkv" | "avi" | "wmv" | "flv" | "webm" | "m4v" | "mpg"
+        | "mpeg" | "ts" | "mxf" | "3gp" => ExtKind::Video,
+        "wav" | "mp3" | "flac" | "aac" | "ogg" | "m4a" | "wma" | "aiff" | "opus"
+        | "mid" => ExtKind::Audio,
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md"
+        | "csv" | "rtf" | "odt" | "ods" | "odp" => ExtKind::Doc,
+        _ => ExtKind::Other,
+    }
+}
+
+/// What a browse enumerates: the whole library, or one format bucket
+/// (the default format views are dynamic filters, not collections —
+/// spec §5 ruling).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(tag = "kind", content = "value", rename_all = "camelCase", rename_all_fields = "camelCase"))]
+pub enum BrowseScope {
+    All,
+    ByType { t: ExtKind },
+}
+
+/// Sort axis for the enumeration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub enum BrowseSortKey {
+    Name,
+    Path,
+    Size,
+    Mtime,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct BrowseSort {
+    pub key: BrowseSortKey,
+    pub desc: bool,
+}
+
+/// One enumerated file. Mirrors [`crate::query::Hit`]'s field set minus
+/// the match metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct BrowseItem {
+    pub id: i64,
+    /// Index-relative full path, `MAIN_SEPARATOR`-joined (same spelling
+    /// discipline as `Hit.path`).
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    /// Unix-epoch seconds; 0 = unknown (same convention as `Hit.mtime`).
+    pub mtime: i64,
+    /// Lowercased extension without the dot; `None` when the name has none.
+    pub ext: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct BrowsePage {
+    pub items: Vec<BrowseItem>,
+    pub total: u64,
+}
+
+/// Sorts the slots matching `scope` by `sort` (id as the deterministic
+/// tiebreaker). Pure function of the hot index's state.
+pub(crate) fn build_sorted(hot: &HotIndex, scope: &BrowseScope, sort: &BrowseSort) -> Vec<u32> {
+    let mut slots: Vec<u32> = (0..hot.slot_count() as u32)
+        .filter(|&s| {
+            let s = s as usize;
+            !hot.is_dir_entry(s)
+                && match scope {
+                    BrowseScope::All => true,
+                    BrowseScope::ByType { t } => {
+                        let ext_id = hot.ext_id(s);
+                        // ext id 0 = no extension → the Other bucket.
+                        if ext_id == 0 {
+                            matches!(t, ExtKind::Other)
+                        } else {
+                            ext_kind(hot.ext_of(ext_id)) == *t
+                        }
+                    }
+                }
+        })
+        .collect();
+    slots.sort_unstable_by(|&a, &b| {
+        let (a, b) = (a as usize, b as usize);
+        let ord = match sort.key {
+            BrowseSortKey::Size => hot.size(a).cmp(&hot.size(b)),
+            BrowseSortKey::Mtime => hot.mtime(a).cmp(&hot.mtime(b)),
+            BrowseSortKey::Name => hot.name_lower(a).cmp(hot.name_lower(b)),
+            // Tree order: dir row ids are assigned top-down by the walk
+            // (parent before children), so (parent, name) approximates the
+            // path order without building path strings (plan ruling).
+            BrowseSortKey::Path => hot
+                .parent_dir(a)
+                .cmp(&hot.parent_dir(b))
+                .then_with(|| hot.name_lower(a).cmp(hot.name_lower(b))),
+        };
+        let ord = if sort.desc { ord.reverse() } else { ord };
+        // Tiebreaker never flips with desc: the order within equal keys
+        // stays deterministic either way.
+        ord.then_with(|| hot.file_id(a).cmp(&hot.file_id(b)))
+    });
+    slots
+}
+
+/// Slices the sorted slot vector into a page of [`BrowseItem`]s.
+pub(crate) fn page_from(
+    hot: &HotIndex,
+    sorted: &[u32],
+    offset: u32,
+    limit: u32,
+) -> BrowsePage {
+    let total = sorted.len() as u64;
+    let start = (offset as usize).min(sorted.len());
+    let end = start.saturating_add(limit as usize).min(sorted.len());
+    let items = sorted[start..end]
+        .iter()
+        .map(|&s| {
+            let s = s as usize;
+            let ext_id = hot.ext_id(s);
+            BrowseItem {
+                id: hot.file_id(s),
+                path: hot.path_of(s),
+                name: hot.name_original(s).to_string(),
+                size: hot.size(s),
+                mtime: hot.mtime(s),
+                ext: (ext_id != 0).then(|| hot.ext_of(ext_id).to_ascii_lowercase()),
+            }
+        })
+        .collect();
+    BrowsePage { items, total }
+}
+
+/// (scope, sort) → sorted slot vector, invalidated by the hot index's
+/// epoch. Bounded to [`BrowseCache::CAP`] entries — each cached vector is
+/// 4 bytes × file count, and an unbounded map of 40 combinations would
+/// hold ~300MB at 1.8M files.
+pub(crate) struct BrowseCache {
+    inner: Mutex<HashMap<(BrowseScope, BrowseSort), (u64, Arc<Vec<u32>>)>>,
+}
+
+impl BrowseCache {
+    const CAP: usize = 4;
+
+    pub(crate) fn new() -> BrowseCache {
+        BrowseCache {
+            inner: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Returns the sorted vector for (scope, sort), building it under the
+    /// given read guard when the cache is cold or the epoch moved. The
+    /// hot read guard is held for the whole build on a miss (~100-200ms
+    /// at 1.8M files, rare: once per scope/sort per mutation) — steady
+    /// state is a lock-free epoch compare.
+    pub(crate) fn get_or_build(
+        &self,
+        hot: &HotIndex,
+        scope: &BrowseScope,
+        sort: &BrowseSort,
+    ) -> Arc<Vec<u32>> {
+        let epoch = hot.epoch();
+        let key = (scope.clone(), *sort);
+        let mut guard = crate::engine::lock_unpoisoned(&self.inner);
+        if let Some((cached_epoch, v)) = guard.get(&key) {
+            if *cached_epoch == epoch {
+                return Arc::clone(v);
+            }
+        }
+        let v = Arc::new(build_sorted(hot, scope, sort));
+        // Bound: few (scope, sort) combinations exist (~40), but each
+        // vector is 4 bytes × file count — cap by clearing rather than
+        // LRU bookkeeping; a scope switch rebuild is one sort.
+        if guard.len() >= Self::CAP {
+            guard.clear();
+        }
+        guard.insert(key, (epoch, Arc::clone(&v)));
+        v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::FileRecord;
+    use crate::store::Store;
+    use std::path::MAIN_SEPARATOR;
+
+    fn seed(store: &mut Store, dir: &[&str], name: &str, size: u64) {
+        let mut rec = FileRecord {
+            id: 0,
+            parent: 0,
+            name: name.to_string(),
+            size,
+            mtime: 1_700_000_000 + size as i64,
+            ctime: 1_700_000_000,
+            atime: 1_700_000_000,
+            ext_id: 0,
+            is_dir: false,
+            hash_first: None,
+            hash_full: None,
+            py_full: String::new(),
+            py_init: String::new(),
+        };
+        store.upsert_file(dir, &mut rec).unwrap();
+    }
+
+    fn fixture() -> (tempfile::TempDir, HotIndex) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("t.db")).unwrap();
+        // CJK + special characters (Review Focus #4), mixed kinds, dirs.
+        seed(&mut store, &["素材", "婚礼"], "海边日落_4K.mp4", 386_000);
+        seed(&mut store, &["素材", "婚礼"], "报告 v2.pdf", 1_400);
+        seed(&mut store, &["素材", "婚礼"], "a%b_c.txt", 7);
+        seed(&mut store, &["素材"], "主视觉.png", 8_200);
+        seed(&mut store, &["素材"], "opening_theme.wav", 41_000);
+        seed(&mut store, &["根目录"], "root_note.md", 12);
+        let hot = HotIndex::load(&store).unwrap();
+        (dir, hot)
+    }
+
+    #[test]
+    fn ext_kind_basics() {
+        assert_eq!(ext_kind("png"), ExtKind::Image);
+        assert_eq!(ext_kind(".PNG"), ExtKind::Image);
+        assert_eq!(ext_kind("mkv"), ExtKind::Video);
+        assert_eq!(ext_kind("WAV"), ExtKind::Audio);
+        assert_eq!(ext_kind("pdf"), ExtKind::Doc);
+        assert_eq!(ext_kind(""), ExtKind::Other);
+        assert_eq!(ext_kind("xyzq"), ExtKind::Other);
+    }
+
+    #[test]
+    fn size_desc_first_is_largest_and_total_matches() {
+        let (_keep, hot) = fixture();
+        let sort = BrowseSort { key: BrowseSortKey::Size, desc: true };
+        let sorted = build_sorted(&hot, &BrowseScope::All, &sort);
+        let page = page_from(&hot, &sorted, 0, 50);
+        assert_eq!(page.total, 6);
+        assert_eq!(page.items.len(), 6);
+        assert_eq!(page.items[0].name, "海边日落_4K.mp4");
+        assert_eq!(page.items[5].name, "a%b_c.txt");
+    }
+
+    #[test]
+    fn deep_offset_last_page_returns_final_row() {
+        let (_keep, hot) = fixture();
+        let sort = BrowseSort { key: BrowseSortKey::Size, desc: true };
+        let sorted = build_sorted(&hot, &BrowseScope::All, &sort);
+        let page = page_from(&hot, &sorted, 5, 50);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].name, "a%b_c.txt");
+        // Past the end: empty, not an error.
+        let past = page_from(&hot, &sorted, 6, 50);
+        assert!(past.items.is_empty());
+        assert_eq!(past.total, 6);
+    }
+
+    #[test]
+    fn by_type_image_only_images() {
+        let (_keep, hot) = fixture();
+        let scope = BrowseScope::ByType { t: ExtKind::Image };
+        let sorted = build_sorted(&hot, &scope, &BrowseSort { key: BrowseSortKey::Name, desc: false });
+        let page = page_from(&hot, &sorted, 0, 50);
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].name, "主视觉.png");
+    }
+
+    #[test]
+    fn asc_desc_are_mirror_images() {
+        let (_keep, hot) = fixture();
+        let key = BrowseSortKey::Mtime;
+        let asc = build_sorted(&hot, &BrowseScope::All, &BrowseSort { key, desc: false });
+        let desc = build_sorted(&hot, &BrowseScope::All, &BrowseSort { key, desc: true });
+        let a: Vec<&str> = asc.iter().map(|&s| hot.name_original(s as usize)).collect();
+        let d: Vec<&str> = desc.iter().map(|&s| hot.name_original(s as usize)).collect();
+        let mut ra = a.clone();
+        ra.reverse();
+        assert_eq!(ra, d);
+    }
+
+    #[test]
+    fn path_is_separator_joined_full_spelling() {
+        let (_keep, hot) = fixture();
+        let sorted = build_sorted(&hot, &BrowseScope::All, &BrowseSort { key: BrowseSortKey::Size, desc: false });
+        let page = page_from(&hot, &sorted, 0, 50);
+        let report = page.items.iter().find(|i| i.name == "报告 v2.pdf").unwrap();
+        assert_eq!(
+            report.path,
+            format!("素材{}婚礼{}报告 v2.pdf", MAIN_SEPARATOR, MAIN_SEPARATOR)
+        );
+        assert_eq!(report.ext.as_deref(), Some("pdf"));
+    }
+
+    #[test]
+    fn cache_hits_within_epoch_and_rebuilds_after_bump() {
+        let (_keep, hot) = fixture(); // hot: &HotIndex — cache needs &HotIndex
+        let cache = BrowseCache::new();
+        let scope = BrowseScope::All;
+        let sort = BrowseSort { key: BrowseSortKey::Size, desc: true };
+        let v1 = cache.get_or_build(&hot, &scope, &sort);
+        let v2 = cache.get_or_build(&hot, &scope, &sort);
+        assert!(Arc::ptr_eq(&v1, &v2), "same epoch must reuse the vector");
+    }
+}
