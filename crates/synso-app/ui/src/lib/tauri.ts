@@ -83,6 +83,12 @@ export function browse(
   return invoke("browse", { scope, sort, offset, limit });
 }
 
+/** Matching-file count for a scope — the rail badges' fast path (no
+ * sort behind it; safe to call on every refresh). */
+export function browseTotal(scope: BrowseScope): Promise<number> {
+  return invoke("browse_total", { scope });
+}
+
 /** The status-bar snapshot: library shape + hashing progress. Cheap
  * enough to poll (10s) and refresh on scan/dedup events. */
 export function libraryStats(): Promise<LibraryStats> {

@@ -220,6 +220,16 @@ pub async fn browse(
     Ok(state.engine.browse(scope, sort, offset, limit))
 }
 
+/// Matching-file count for `scope` — the rail badges' fast path (an
+/// O(n) hot-index tally, no sort; see `Engine::browse_total`).
+///
+/// Async like `browse`: the tally walks the hot index under its read
+/// guard (~10-30ms at 1.3M files) and must stay off the main thread.
+#[tauri::command]
+pub async fn browse_total(state: State<'_, AppState>, scope: BrowseScope) -> Result<u64, String> {
+    Ok(state.engine.browse_total(scope))
+}
+
 /// The status-bar snapshot (v1 UI plan 1 · Task 4, spec §9): library
 /// shape + hashing progress + last-scan stamp. See `LibraryStats` for
 /// each field's source (live row counts vs cumulative meta counters).

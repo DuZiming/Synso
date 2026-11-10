@@ -804,6 +804,15 @@ impl Engine {
         browse::page_from(&hot, &sorted, offset, limit)
     }
 
+    /// Matching-file count for `scope` — the rail badges' fast path: an
+    /// O(n) tally over the hot index, NO sort and NO allocation (a
+    /// full-sorted count was the watcher-storm freeze: five cache-missing
+    /// rebuilds of 1.3M-slot vectors per fs-changed batch).
+    pub fn browse_total(&self, scope: BrowseScope) -> u64 {
+        let hot = read_unpoisoned(&self.hot);
+        browse::total_of(&hot, &scope)
+    }
+
     /// [`Engine::search`] over an already-parsed query (see
     /// [`crate::parse_query`]). The parsed dimension filters
     /// (`ext:` / `size:` / `path:`) apply as fast predicates

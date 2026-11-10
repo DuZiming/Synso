@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { t } from "../i18n";
-  import { browse } from "../lib/tauri";
+  import { browseTotal } from "../lib/tauri";
   import type { BrowseScope, ExtKind } from "../lib/types";
   import type { Nav, NavView } from "../lib/nav";
 
@@ -53,26 +53,35 @@
   async function refreshCounts(): Promise<void> {
     const next: Record<string, number> = {};
     for (const entry of library) {
-      const key = entry.id;
       try {
-        next[key] = (
-          await browse(entry.view.scope, { key: "path", desc: false }, 0, 1)
-        ).total;
+        // Fast path: a plain tally (no sort behind it) — the full browse
+        // re-sorted 1.3M slots per badge and joined the watcher storms
+        // into a CPU/memory runaway.
+        next[entry.id] = await browseTotal(entry.view.scope);
       } catch {
-        next[key] = counts[key] ?? 0; // engine busy: keep the last value
+        next[entry.id] = counts[entry.id] ?? 0; // engine busy: keep the last value
       }
     }
     counts = next;
+  }
+
+  // Watcher storms emit fs-changed every second on busy machines — the
+  // debounced refresh rides at most one tally per 5s instead of per event.
+  let fsTimer: ReturnType<typeof setTimeout> | undefined;
+  function onFsChanged(): void {
+    clearTimeout(fsTimer);
+    fsTimer = setTimeout(() => void refreshCounts(), 5_000);
   }
 
   onMount(() => {
     void refreshCounts();
     const timer = setInterval(() => void refreshCounts(), 30_000);
     const unsubNav = nav.subscribe(() => (snap = nav.snapshot));
-    const unsubFs = listen("fs-changed", () => void refreshCounts());
+    const unsubFs = listen("fs-changed", onFsChanged);
     const unsubScan = listen("scan-finished", () => void refreshCounts());
     return () => {
       clearInterval(timer);
+      clearTimeout(fsTimer);
       unsubNav();
       void unsubFs.then((f) => f());
       void unsubScan.then((f) => f());

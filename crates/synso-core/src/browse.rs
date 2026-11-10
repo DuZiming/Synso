@@ -14,6 +14,7 @@
 //! vector.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
 
 use crate::hotindex::HotIndex;
@@ -150,6 +151,34 @@ pub(crate) fn build_sorted(hot: &HotIndex, scope: &BrowseScope, sort: &BrowseSor
     slots
 }
 
+/// Count of slots matching `scope` — NO sort, NO allocation beyond the
+/// tally. The rail's count badges call this (a full sort per count was
+/// the watcher-storm freeze: five 1.3M-slot rebuilds per fs-changed
+/// batch).
+pub(crate) fn total_of(hot: &HotIndex, scope: &BrowseScope) -> u64 {
+    let mut total = 0u64;
+    for slot in 0..hot.slot_count() {
+        if hot.is_dir_entry(slot) {
+            continue;
+        }
+        let matches = match scope {
+            BrowseScope::All => true,
+            BrowseScope::ByType { t } => {
+                let ext_id = hot.ext_id(slot);
+                if ext_id == 0 {
+                    matches!(t, ExtKind::Other)
+                } else {
+                    ext_kind(hot.ext_of(ext_id)) == *t
+                }
+            }
+        };
+        if matches {
+            total += 1;
+        }
+    }
+    total
+}
+
 /// Slices the sorted slot vector into a page of [`BrowseItem`]s.
 pub(crate) fn page_from(
     hot: &HotIndex,
@@ -178,12 +207,15 @@ pub(crate) fn page_from(
     BrowsePage { items, total }
 }
 
-/// (scope, sort) → sorted slot vector, invalidated by the hot index's
-/// epoch. Bounded to [`BrowseCache::CAP`] entries — each cached vector is
-/// 4 bytes × file count, and an unbounded map of 40 combinations would
-/// hold ~300MB at 1.8M files.
+/// (scope, sort) → sorted slot vector. Stale-while-revalidate against the
+/// hot index's epoch: a moved epoch KEEPS serving the old vector for
+/// [`BrowseCache::GRACE`] — watcher storms bump the epoch every second on
+/// busy machines, and rebuilding a 1.3M-slot sort per bump froze the app
+/// (the order shown goes briefly stale instead; the next miss after the
+/// window rebuilds). Bounded to [`BrowseCache::CAP`] entries — each vector
+/// is 4 bytes × file count.
 pub(crate) struct BrowseCache {
-    inner: Mutex<HashMap<(BrowseScope, BrowseSort), (u64, Arc<Vec<u32>>)>>,
+    inner: Mutex<HashMap<(BrowseScope, BrowseSort), (u64, Instant, Arc<Vec<u32>>)>>,
 }
 
 impl BrowseCache {
@@ -205,6 +237,13 @@ impl BrowseCache {
     /// hot read guard is held for the whole build on a miss (~100-200ms
     /// at 1.8M files, rare: once per scope/sort per mutation) — steady
     /// state is a lock-free epoch compare.
+    /// Stale-while-revalidate window: an entry whose epoch moved still
+    /// serves for this long — watcher storms bump the epoch every second
+    /// on busy machines, and rebuilding a 1.3M-slot sort per bump froze
+    /// the app (the shown order goes briefly stale instead; the first
+    /// miss after the window rebuilds).
+    const GRACE: Duration = Duration::from_secs(15);
+
     pub(crate) fn get_or_build(
         &self,
         hot: &HotIndex,
@@ -213,29 +252,40 @@ impl BrowseCache {
     ) -> Arc<Vec<u32>> {
         let epoch = hot.epoch();
         let key = (scope.clone(), *sort);
+        let now = Instant::now();
         let mut guard = crate::engine::lock_unpoisoned(&self.inner);
-        if let Some((cached_epoch, v)) = guard.get(&key) {
-            if *cached_epoch == epoch {
-                // LRU touch: re-insert so the entry reads as most-recent
-                // (Map order is the eviction order).
+        if let Some((cached_epoch, built_at, v)) = guard.get(&key) {
+            let fresh = *cached_epoch == epoch || now.duration_since(*built_at) < Self::GRACE;
+            if fresh {
+                // LRU touch: `built_at` doubles as the LRU clock (eviction
+                // takes the minimum), so a hit refreshes it. It also
+                // extends the stale-grace of an actively used key — the
+                // stale-while-revalidate intent.
                 let v = Arc::clone(v);
+                let epoch = *cached_epoch;
                 guard.remove(&key);
-                guard.insert(key, (epoch, Arc::clone(&v)));
+                guard.insert(key, (epoch, now, Arc::clone(&v)));
                 return v;
             }
         }
         let v = Arc::new(build_sorted(hot, scope, sort));
-        // True LRU: evict the single OLDEST entry past the cap (the rail
-        // + canvas keep 5-6 live keys; clearing wholesale would storm-
-        // rebuild ~1.8M-slot vectors on every 30s count refresh — final
-        // review #4). 8 × 7MB at 1.8M files is noise against the 800MB
-        // display budget.
+        // True LRU: evict the least-recently-used entry past the cap
+        // (HashMap iteration order is NOT insertion order — pick by the
+        // minimum `built_at` clock; ≤9 entries, the scan is free). The
+        // rail + canvas keep 5-6 live keys; clearing wholesale would
+        // storm-rebuild ~1.8M-slot vectors on every 30s count refresh
+        // (final review #4). 8 × 7MB at 1.8M files is noise against the
+        // 800MB display budget.
         if guard.len() >= Self::CAP {
-            if let Some(oldest) = guard.keys().next().cloned() {
+            if let Some(oldest) = guard
+                .iter()
+                .min_by_key(|(_, (_, built_at, _))| *built_at)
+                .map(|(k, _)| k.clone())
+            {
                 guard.remove(&oldest);
             }
         }
-        guard.insert(key, (epoch, Arc::clone(&v)));
+        guard.insert(key, (epoch, now, Arc::clone(&v)));
         v
     }
 }
@@ -379,6 +429,43 @@ mod tests {
         assert!(
             std::sync::Arc::ptr_eq(&a1, &a2),
             "a touched key must survive later inserts (LRU, not clear-all)"
+        );
+    }
+
+    #[test]
+    fn total_of_scopes_counts_without_a_sort() {
+        let (_keep, hot) = fixture();
+        assert_eq!(total_of(&hot, &BrowseScope::All), 6);
+        assert_eq!(total_of(&hot, &BrowseScope::ByType { t: ExtKind::Image }), 1);
+        assert_eq!(total_of(&hot, &BrowseScope::ByType { t: ExtKind::Video }), 1);
+        assert_eq!(total_of(&hot, &BrowseScope::ByType { t: ExtKind::Doc }), 3);
+        assert_eq!(total_of(&hot, &BrowseScope::ByType { t: ExtKind::Other }), 0);
+    }
+
+    #[test]
+    fn cache_serves_stale_vector_within_grace_window() {
+        // Watcher storms bump the epoch every second; rebuilding a
+        // 1.3M-slot sort per bump freezes the app. Within the grace
+        // window the OLD order must keep serving.
+        let (keep, mut hot) = fixture();
+        let cache = BrowseCache::new();
+        let scope = BrowseScope::All;
+        let sort = BrowseSort { key: BrowseSortKey::Size, desc: true };
+        let v1 = cache.get_or_build(&hot, &scope, &sort);
+        // Mutate the index (epoch bumps) WITHOUT waiting out the window.
+        let mut store = crate::store::Store::open(&keep.path().join("t.db")).unwrap();
+        let mut rec = crate::model::FileRecord {
+            id: 0, parent: 0, name: "new.mkv".to_string(), size: 999_999,
+            mtime: 1, ctime: 1, atime: 1, ext_id: 0, is_dir: false,
+            hash_first: None, hash_full: None,
+            py_full: String::new(), py_init: String::new(),
+        };
+        store.upsert_file(&["素材"], &mut rec).unwrap();
+        hot.upsert_slot(&store, &rec).unwrap();
+        let v2 = cache.get_or_build(&hot, &scope, &sort);
+        assert!(
+            std::sync::Arc::ptr_eq(&v1, &v2),
+            "within the grace window the stale vector must keep serving"
         );
     }
 
