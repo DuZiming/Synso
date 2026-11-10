@@ -120,6 +120,20 @@ pub fn run() {
             if let Some(win) = app.get_webview_window(tray::MAIN_WINDOW_LABEL) {
                 if let Ok(hwnd) = win.hwnd() {
                     win_hittest::install(hwnd);
+                    // WebView2's Chromium child windows are created
+                    // asynchronously, often AFTER setup returns — the
+                    // first EnumChildWindows can find none of them. A
+                    // delayed re-install reaches them; same SUBCLASS_ID
+                    // per hwnd makes the second pass a replace, not a
+                    // stack. (HWND is a raw pointer: cross the thread
+                    // boundary as an integer — the window outlives us.)
+                    let raw = hwnd.0 as usize;
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        win_hittest::install(windows::Win32::Foundation::HWND(
+                            raw as *mut core::ffi::c_void,
+                        ));
+                    });
                 }
             }
 

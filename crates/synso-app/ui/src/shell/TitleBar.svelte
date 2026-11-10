@@ -98,15 +98,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .btns {
+  .trailing {
     margin-left: auto;
     display: flex;
-    height: 100%;
-  }
-  .trailing {
-    display: flex;
     align-items: center;
-    margin-left: 10px;
+    padding-right: 6px;
+  }
+  .btns {
+    display: flex;
+    height: 100%;
   }
   .btns button {
     width: 46px; /* = TITLEBAR_BTN_W */
