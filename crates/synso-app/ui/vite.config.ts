@@ -34,6 +34,11 @@ export default defineConfig({
       },
     },
   },
+  // dev-only: the mocked-backend page for renderer debugging (never
+  // bundled; the build inputs above don't include it)
+  optimizeDeps: {
+    exclude: [],
+  },
   test: {
     environment: "jsdom",
   },

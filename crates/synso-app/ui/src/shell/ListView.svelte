@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { t } from "../i18n";
   import { humanBytes, formatTime } from "../lib/format";
   import { virtualRange } from "../lib/virtualList";
@@ -53,9 +53,14 @@
   const range = $derived(virtualRange(total, rowH, scrollTop, viewportH));
 
   // Recompute on inputs; the derived triggers Svelte automatically.
+  // `onvisible` runs UNTRACKED: it is an inline closure whose identity
+  // changes on every parent render — tracking it turned this effect into
+  // an infinite render pump (parent re-render → new callback → effect →
+  // ensure → commit → parent re-render …) that froze the renderer and
+  // ballooned memory. Only `range` may drive the effect.
   $effect(() => {
     const r = range;
-    onvisible?.(r.start, r.start + r.count);
+    untrack(() => onvisible?.(r.start, r.start + r.count));
   });
 
   onMount(() => {
@@ -63,7 +68,11 @@
     if (!el) return;
     viewportH = el.clientHeight;
     const ro = new ResizeObserver(() => {
-      viewportH = el.clientHeight;
+      // Two guards against the scrollbar oscillation loop: a reserved
+      // gutter keeps clientHeight constant (below), and sub-8px churn
+      // (hover outlines, 1px layout rounding) must not re-window.
+      const h = el.clientHeight;
+      if (Math.abs(h - viewportH) >= 8) viewportH = h;
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -249,6 +258,11 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    /* A reserved scrollbar gutter: without it the bar's appearance flips
+     * clientHeight by ~15px, the visible-row count flips with it, and the
+     * re-render toggles the bar again — an infinite reaction loop that
+     * pegged the renderer and ballooned memory. */
+    scrollbar-gutter: stable;
     outline: none;
   }
   .list:focus-visible {

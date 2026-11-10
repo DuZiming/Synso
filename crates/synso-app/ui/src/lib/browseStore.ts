@@ -44,6 +44,16 @@ export function createBrowseStore(fetchPage: FetchPage): BrowseStore {
   let seq = 0; // bump on reset: late resolutions from a previous source die
 
   const commit = (next: BrowseSnapshot): void => {
+    // Equal-value short-circuit: re-publishing an identical window must
+    // not notify (subscribers re-render → new closures → callers that
+    // track those closures loop; the render-pump hardening).
+    const same =
+      snap.state === next.state &&
+      snap.offset === next.offset &&
+      snap.total === next.total &&
+      snap.items.length === next.items.length &&
+      (snap.items.length === 0 || snap.items[0] === next.items[0]);
+    if (same) return;
     snap = next;
     for (const fn of subs) fn();
   };

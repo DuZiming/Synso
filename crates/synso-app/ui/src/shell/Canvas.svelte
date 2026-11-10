@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { t } from "../i18n";
   import { browse, openPath, search } from "../lib/tauri";
   import type {
@@ -102,13 +102,16 @@
   }
 
   // Library view/scope or sort changed → back to browse mode page 0.
+  // `onselect` is a parent inline closure (new identity per parent
+  // render) — UNTRACKED so this effect depends only on view/sort; the
+  // tracked version re-ran rebuild() on every parent re-render.
   $effect(() => {
     void snap.current; // track
-    void sort.key;
-    void sort.desc;
+    void sort.key; // track
+    void sort.desc; // track
     mode = "browse";
     activeId = null;
-    onselect?.(null);
+    untrack(() => onselect?.(null));
     rebuild();
   });
 

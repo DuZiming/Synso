@@ -85,8 +85,6 @@
         <FlameView />
       {:else if snap.current.kind === "settings"}
         <SettingsView />
-      {:else if snap.current.kind === "tool" && snap.current.tool === "search"}
-        <Canvas {nav} title={titleFor(snap.current)} onselect={(it) => (activeItem = it)} />
       {:else}
         <Canvas {nav} title={titleFor(snap.current)} onselect={(it) => (activeItem = it)} />
       {/if}
