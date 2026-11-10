@@ -6,12 +6,14 @@
   import type { ColId } from "../lib/columns";
   import type { BrowseItem, BrowseSortKey } from "../lib/types";
 
-  // Virtualized list (v1 UI plan 1 · Task 7): renders only the visible
-  // window (see virtualList.ts) of a `total`-long enumeration. The rows
-  // themselves come page-buffered from the parent — `items` starts at
-  // absolute index `offset`, and `onvisible(start, end)` tells the parent
-  // which absolute range must be resident. Styles are all tokens; row
-  // height is a prop (the toolbar's zoom slider drives it in list mode).
+  // Virtualized list (v1 UI plan 1 · Task 7; row layout per the approved
+  // list-view mockup): renders only the visible window (virtualList.ts)
+  // of a `total`-long enumeration. Row anatomy = thumbnail placeholder
+  // block (the pipeline ships in plan 3 — 占位原则) + name/path stack +
+  // right-aligned numeric columns (format / size / resolution / tags /
+  // ∈dirs / modified). Rows come page-buffered from the parent: `items`
+  // starts at absolute index `offset`, `onvisible(start, end)` tells the
+  // parent which range must be resident.
 
   interface Props {
     items: BrowseItem[];
@@ -52,12 +54,9 @@
 
   const range = $derived(virtualRange(total, rowH, scrollTop, viewportH));
 
-  // Recompute on inputs; the derived triggers Svelte automatically.
   // `onvisible` runs UNTRACKED: it is an inline closure whose identity
   // changes on every parent render — tracking it turned this effect into
-  // an infinite render pump (parent re-render → new callback → effect →
-  // ensure → commit → parent re-render …) that froze the renderer and
-  // ballooned memory. Only `range` may drive the effect.
+  // an infinite render pump. Only `range` may drive the effect.
   $effect(() => {
     const r = range;
     untrack(() => onvisible?.(r.start, r.start + r.count));
@@ -134,35 +133,54 @@
     switch (col) {
       case "name":
         return it.name;
-      case "path":
-        return it.path;
       case "ext":
         return it.ext ?? "—";
       case "size":
         return humanBytes(it.size);
+      case "res":
+        return "—"; // thumbnails pipeline (plan 3) fills this
+      case "tags":
+        return "—"; // plan 2
+      case "dirs":
+        return "—"; // plan 2 (∈N)
       case "mtime":
         return it.mtime > 0 ? formatTime(it.mtime) : "—";
     }
   }
+
   const SORTABLE: ReadonlySet<ColId> = new Set<ColId>([
     "name",
-    "path",
+    "ext",
     "size",
     "mtime",
   ]);
-
   function headerClick(col: ColId): void {
     if (SORTABLE.has(col)) onsort?.(col as BrowseSortKey);
   }
 
   const colLabels: Record<ColId, string> = {
     name: $t("list.colName"),
-    path: $t("list.colPath"),
     ext: $t("list.colExt"),
     size: $t("list.colSize"),
+    res: $t("list.colRes"),
+    tags: $t("list.colTags"),
+    dirs: $t("list.colDirs"),
     mtime: $t("list.colMtime"),
   };
 </script>
+
+<div class="head">
+  {#each cols as col (col)}
+    {#if SORTABLE.has(col)}
+      <button class="hcell c-{col}" class:on={sort.key === col} onclick={() => headerClick(col)}>
+        {colLabels[col]}
+        {#if sort.key === col}<span class="arrow">{sort.desc ? "▾" : "▴"}</span>{/if}
+      </button>
+    {:else}
+      <span class="hcell c-{col}" aria-hidden="true">{colLabels[col]}</span>
+    {/if}
+  {/each}
+</div>
 
 <div
   class="list"
@@ -194,11 +212,22 @@
         data-id={it?.id}
       >
         {#if it}
+          <!-- 缩略图占位方块(管线在计划3;占位原则) -->
+          <span class="thumb" aria-hidden="true">{(it.ext ?? "?").slice(0, 3).toUpperCase()}</span>
+          <span class="stack">
+            {#if cols.includes("name")}
+              <span class="nm" title={it.name}>{it.name}</span>
+            {/if}
+            <span class="path" title={it.path}>{it.path}</span>
+          </span>
           {#each cols as col (col)}
-            <span class="cell c-{col}" class:num={col === "size"}>{cellText(it, col)}</span>
+            {#if col !== "name"}
+              <span class="cell c-{col}" class:num={col === "size" || col === "mtime" || col === "dirs"}>{cellText(it, col)}</span>
+            {/if}
           {/each}
         {:else}
-          <span class="cell ghost">…</span>
+          <span class="thumb ghost"></span>
+          <span class="stack ghost">…</span>
         {/if}
       </div>
     {/each}
@@ -209,24 +238,10 @@
   {/if}
 </div>
 
-{#if sortable}
-  <div class="head">
-    {#each cols as col (col)}
-      {#if SORTABLE.has(col)}
-        <button class="hcell c-{col}" class:on={sort.key === col} onclick={() => headerClick(col)}>
-          {colLabels[col]}
-          {#if sort.key === col}<span class="arrow">{sort.desc ? "▾" : "▴"}</span>{/if}
-        </button>
-      {:else}
-        <span class="hcell c-{col}" aria-hidden="true">{colLabels[col]}</span>
-      {/if}
-    {/each}
-  </div>
-{/if}
-
 <style>
   .head {
     display: flex;
+    align-items: center;
     gap: 10px;
     padding: 4px 10px;
     border-bottom: 1px solid var(--border);
@@ -260,8 +275,7 @@
     overflow-y: auto;
     /* A reserved scrollbar gutter: without it the bar's appearance flips
      * clientHeight by ~15px, the visible-row count flips with it, and the
-     * re-render toggles the bar again — an infinite reaction loop that
-     * pegged the renderer and ballooned memory. */
+     * re-render toggles the bar again — an infinite reaction loop. */
     scrollbar-gutter: stable;
     outline: none;
   }
@@ -285,33 +299,76 @@
     background: rgba(255, 255, 255, 0.85);
     box-shadow: 0 0 0 2px var(--accent);
   }
+  /* 缩略图占位:34px 方块(定稿列表样式),管线就位前显示扩展名 */
+  .thumb {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.55);
+    border: 1px solid var(--border);
+    color: var(--text-3);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .stack {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .nm {
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    line-height: 1.25;
+  }
+  .path {
+    color: var(--text-3);
+    font-size: 10.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.2;
+  }
   .cell {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
-  }
-  .c-name {
-    width: 22%;
-    font-weight: 600;
-    color: var(--text);
-  }
-  .c-path {
-    flex: 1;
     color: var(--text-2);
-    font-size: 11px;
+    font-size: 11.5px;
+    flex-shrink: 0;
   }
   .c-ext {
-    width: 64px;
-    color: var(--text-2);
+    width: 56px;
   }
   .c-size {
-    width: 72px;
+    width: 68px;
     text-align: right;
-    color: var(--text-2);
+  }
+  .c-res {
+    width: 92px;
+    text-align: right;
+  }
+  .c-tags {
+    width: 84px;
+  }
+  .c-dirs {
+    width: 48px;
+    text-align: center;
   }
   .c-mtime {
-    width: 110px;
+    width: 104px;
     text-align: right;
     color: var(--text-3);
     font-size: 11px;

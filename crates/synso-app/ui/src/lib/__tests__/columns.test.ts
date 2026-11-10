@@ -11,23 +11,27 @@ describe("columns", () => {
     localStorage.clear();
   });
 
-  it("默认列序", () => {
+  it("默认列序(定稿列表:名/路径、格式、大小、分辨率、标签、∈目录、修改)", () => {
     assert.deepEqual(DEFAULT_COLUMNS, [
       "name",
-      "path",
       "ext",
       "size",
+      "res",
+      "tags",
+      "dirs",
       "mtime",
     ]);
   });
 
   it("save→load 往返(含重排)", () => {
-    saveColumns(["size", "name", "path", "ext", "mtime"]);
+    saveColumns(["size", "name", "res", "ext", "tags", "dirs", "mtime"]);
     assert.deepEqual(loadColumns(), [
       "size",
       "name",
-      "path",
+      "res",
       "ext",
+      "tags",
+      "dirs",
       "mtime",
     ]);
   });
@@ -42,14 +46,14 @@ describe("columns", () => {
   });
 
   it("子集往返:隐藏列在重启后保持隐藏", () => {
-    saveColumns(["name", "path", "size", "mtime"]);
-    assert.deepEqual(loadColumns(), ["name", "path", "size", "mtime"]);
+    saveColumns(["name", "size", "res", "mtime"]);
+    assert.deepEqual(loadColumns(), ["name", "size", "res", "mtime"]);
   });
 
   it("空数组与重复列名回默认", () => {
     saveColumns([]);
     assert.deepEqual(loadColumns(), DEFAULT_COLUMNS);
-    saveColumns(["name", "name", "path"]);
+    saveColumns(["name", "name", "size"]);
     assert.deepEqual(loadColumns(), DEFAULT_COLUMNS);
   });
 

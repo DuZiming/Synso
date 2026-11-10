@@ -84,11 +84,14 @@
 
   let unsubStore: (() => void) | undefined;
 
+  let autoSelected = false;
+
   function rebuild(): void {
     // Drop the previous store's subscription FIRST (final review #3):
     // its in-flight page could otherwise resolve after this rebuild and
     // re-point snapStore at the stale store.
     unsubStore?.();
+    autoSelected = false;
     const store = createBrowseStore(
       mode === "search"
         ? makeSearchFetcher(query)
@@ -97,6 +100,11 @@
     snapStore = store;
     unsubStore = store.subscribe(() => {
       snapStore = store; // snapshot identity churn triggers the deriveds
+      // spec §5:默认选中第一个 —— 每个数据源首次到货选中首行一次。
+      if (!autoSelected && store.snapshot.items.length > 0) {
+        autoSelected = true;
+        untrack(() => onSelect(store.snapshot.items[0].id));
+      }
     });
     store.ensure(0, 40);
   }
@@ -157,9 +165,11 @@
   }
   const colLabels: Record<ColId, string> = {
     name: $t("list.colName"),
-    path: $t("list.colPath"),
     ext: $t("list.colExt"),
     size: $t("list.colSize"),
+    res: $t("list.colRes"),
+    tags: $t("list.colTags"),
+    dirs: $t("list.colDirs"),
     mtime: $t("list.colMtime"),
   };
 

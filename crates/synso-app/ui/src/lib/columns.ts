@@ -1,16 +1,20 @@
-// List-view column visibility/order persistence (v1 UI plan 1 · Task 7):
-// the "配置列" feature's storage. localStorage keyed `synso.cols.v1`;
-// anything unparsable or not a permutation of the known ids falls back to
-// the default order (never throws — a corrupt value costs a reset, not a
-// crash).
+// List-view column visibility/order persistence (v1 UI plan 1 · Task 7 +
+// design-alignment pass): the "配置列" feature's storage. localStorage
+// keyed `synso.cols.v1`; anything unparsable or not a subset of the
+// known ids falls back to the default order (never throws — a corrupt
+// value costs a reset, not a crash). `res`/`tags`/`dirs` mirror the
+// approved list mockup's columns and render "—" until plans 2-3 fill
+// their data (the 占位原则).
 
-export type ColId = "name" | "path" | "ext" | "size" | "mtime";
+export type ColId = "name" | "ext" | "size" | "res" | "tags" | "dirs" | "mtime";
 
 export const DEFAULT_COLUMNS: ColId[] = [
   "name",
-  "path",
   "ext",
   "size",
+  "res",
+  "tags",
+  "dirs",
   "mtime",
 ];
 
