@@ -1656,6 +1656,10 @@ fn reload_hot_index(
     let guard = lock_unpoisoned(store);
     reload_hot_index_locked(&guard, hot);
     drop(guard);
+    // Clear stale browse caches: entries built against the OLD index
+    // (possibly cold/empty) must not survive the swap — the 15s grace
+    // period would serve them ("All → 0 slots" bug).
+    browse_cache.clear();
     // Warm the browse sorted caches so the user's first click on any
     // rail item is a cache hit, not a 1–2s sort wait.
     let hot = Arc::clone(hot);

@@ -227,11 +227,17 @@ impl BrowseCache {
         }
     }
 
-    /// Returns the sorted vector for (scope, sort), building it under the
-    /// given read guard when the cache is cold or the epoch moved. The
-    /// hot read guard is held for the whole build on a miss (~100-200ms
-    /// at 1.8M files, rare: once per scope/sort per mutation) — steady
-    /// state is a lock-free epoch compare.
+    /// Drops every cached entry — called when the hot index is swapped
+    /// in wholesale (initial load, rescan), where the 15s grace period
+    /// would otherwise serve entries built against the OLD (possibly
+    /// cold/empty) index. The "All → 0 slots" prewarm bug: the UI's
+    /// initial browse against the cold index cached an empty result;
+    /// the post-load prewarm's grace check hit that stale entry.
+    pub(crate) fn clear(&self) {
+        let mut guard = crate::engine::lock_unpoisoned(&self.inner);
+        guard.clear();
+    }
+
     /// Returns the sorted vector for (scope, sort), building it under the
     /// given read guard when the cache is cold or the epoch moved. The
     /// hot read guard is held for the whole build on a miss (~100-200ms
