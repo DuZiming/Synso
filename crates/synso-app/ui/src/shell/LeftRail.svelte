@@ -61,25 +61,18 @@
     }
   }
 
-  // Watcher storms emit fs-changed every second on busy machines — the
-  // debounced refresh rides at most one tally per 5s instead of per event.
-  let fsTimer: ReturnType<typeof setTimeout> | undefined;
-  function onFsChanged(): void {
-    clearTimeout(fsTimer);
-    fsTimer = setTimeout(() => void refreshCounts(), 5_000);
-  }
-
+  // IPC-storm fix: fs-changed events fire every 1-2s on this machine and
+  // each debounced railCounts invoke still leaks in the WebView2 bridge.
+  // Poll-only (30s timer + scan-finished); the rail counts are
+  // approximate anyway — exact counts on the next visit.
   onMount(() => {
     void refreshCounts();
     const timer = setInterval(() => void refreshCounts(), 30_000);
     const unsubNav = nav.subscribe(() => (snap = nav.snapshot));
-    const unsubFs = listen("fs-changed", onFsChanged);
     const unsubScan = listen("scan-finished", () => void refreshCounts());
     return () => {
       clearInterval(timer);
-      clearTimeout(fsTimer);
       unsubNav();
-      void unsubFs.then((f) => f());
       void unsubScan.then((f) => f());
     };
   });

@@ -52,32 +52,14 @@
   onMount(() => {
     void refresh();
     lastPoll = Date.now();
-    // Poll gate (final review #1): a running scan holds the store mutex
-    // for its whole walk — polling library_stats then parks async-runtime
-    // workers one by one until every command stalls. Event refreshes
-    // (scan-finished) still fire and carry the fresh numbers.
-    const timer = setInterval(() => {
-      if (pollDue(scanning, lastPoll, Date.now())) {
-        lastPoll = Date.now();
-        void refresh();
-      }
-    }, 2_000);
+    // IPC-storm fix: the watcher emits fs-changed every 1-2s on this
+    // machine; each event-driven libraryStats invoke leaks ~3MB in the
+    // WebView2 postMessage bridge (2.7GB after 10 min). Poll-only —
+    // 30s cadence, no per-event invokes. scan-finished still refreshes
+    // immediately (one invoke per completed scan, not per event).
+    const timer = setInterval(() => void refresh(), 30_000);
     const unsubs = [
-      listen<{ done: number }>("scan-progress", ({ payload }) => {
-        scanning = true;
-        done = payload.done;
-      }),
-      listen("scan-finished", () => {
-        scanning = false;
-        done = 0;
-        void refresh();
-      }),
-      listen("scan-failed", () => {
-        scanning = false;
-        done = 0;
-        void refresh();
-      }),
-      listen("fs-changed", () => void refresh()),
+      listen("scan-finished", () => void refresh()),
       listen("dedup-finished", () => void refresh()),
     ];
     return () => {
