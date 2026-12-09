@@ -1,0 +1,392 @@
+// synso-ffi: C ABI wrapper over the synso-core engine, for the Qt C++
+// frontend. The Qt side dlopens/links synso_ffi.lib and calls these
+// functions; all types are C-compatible (no Rust slices/enums cross the
+// boundary). Strings are UTF-8 `*mut c_char`; the caller frees them with
+// `synso_free_string`. Multi-value returns use out-structs with explicit
+// counts.
+
+use std::ffi::{CStr, CString};
+use std::os::raw::{c_char, c_int};
+use std::path::PathBuf;
+
+use synso_core::{
+    BrowsePage, BrowseScope, BrowseSort, BrowseSortKey, Engine, EngineOptions, ExtKind,
+    LibraryStats,
+};
+
+/// Parses the scope JSON string ("all" or {"kind":"byType","value":{"t":"image"}})
+/// without requiring serde derives on synso-core types.
+fn parse_scope(s: &str) -> Option<BrowseScope> {
+    let v: serde_json::Value = serde_json::from_str(s).ok()?;
+    match v.get("kind")?.as_str()? {
+        "all" => Some(BrowseScope::All),
+        "byType" => {
+            let t = v.get("value")?.get("t")?.as_str()?;
+            let kind = match t {
+                "image" => ExtKind::Image,
+                "video" => ExtKind::Video,
+                "audio" => ExtKind::Audio,
+                "doc" => ExtKind::Doc,
+                _ => ExtKind::Other,
+            };
+            Some(BrowseScope::ByType { t: kind })
+        }
+        _ => None,
+    }
+}
+
+/// Opaque engine handle — a boxed `Engine` behind a raw pointer.
+pub struct EngineHandle {
+    pub engine: Engine,
+}
+
+// ── C-compatible result types ──
+
+#[repr(C)]
+pub struct SynsoFileItem {
+    pub id: i64,
+    pub name: *mut c_char,
+    pub dir_path: *mut c_char,
+    pub size: i64,
+    pub mtime: i64,
+}
+
+#[repr(C)]
+pub struct SynsoBrowseResult {
+    pub items: *mut SynsoFileItem,
+    pub count: i32,
+    pub total: i64,
+}
+
+#[repr(C)]
+pub struct SynsoLibraryStatsC {
+    pub files: i64,
+    pub dirs: i64,
+    pub total_bytes: i64,
+    pub hashed_first: i64,
+    pub hashed_full: i64,
+    pub hash_skipped: i64,
+    pub last_scan_at: i64, // epoch sec, -1 = never
+}
+
+// ── Engine lifecycle ──
+
+#[no_mangle]
+pub extern "C" fn synso_engine_open(db_path: *const c_char) -> *mut EngineHandle {
+    if db_path.is_null() {
+        return std::ptr::null_mut();
+    }
+    let path_str = match unsafe { CStr::from_ptr(db_path) }.to_str() {
+        Ok(s) => PathBuf::from(s),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let parent = path_str.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+    if let Err(e) = std::fs::create_dir_all(parent) {
+        eprintln!("synso-ffi: cannot create db parent dir: {e}");
+        return std::ptr::null_mut();
+    }
+    match Engine::open(&path_str, EngineOptions::default()) {
+        Ok(engine) => Box::into_raw(Box::new(EngineHandle { engine })),
+        Err(e) => {
+            eprintln!("synso-ffi: engine open failed: {e}");
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn synso_engine_close(handle: *mut EngineHandle) {
+    if !handle.is_null() {
+        unsafe { drop(Box::from_raw(handle)) };
+    }
+}
+
+// ── Virtual-scrolling browse (core data path) ──
+
+#[no_mangle]
+pub extern "C" fn synso_browse(
+    handle: *mut EngineHandle,
+    scope_json: *const c_char,
+    sort_key: i32,
+    sort_desc: i32,
+    offset: i32,
+    limit: i32,
+) -> SynsoBrowseResult {
+    let empty = SynsoBrowseResult {
+        items: std::ptr::null_mut(),
+        count: 0,
+        total: 0,
+    };
+    if handle.is_null() || scope_json.is_null() {
+        return empty;
+    }
+    let handle = unsafe { &*handle };
+
+    let scope_str = match unsafe { CStr::from_ptr(scope_json) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return empty,
+    };
+    let scope: BrowseScope = match parse_scope(scope_str) {
+        Some(s) => s,
+        None => BrowseScope::All,
+    };
+
+    let key = match sort_key {
+        0 => BrowseSortKey::Name,
+        1 => BrowseSortKey::Path,
+        2 => BrowseSortKey::Size,
+        3 => BrowseSortKey::Mtime,
+        _ => BrowseSortKey::Path,
+    };
+    let sort = BrowseSort {
+        key,
+        desc: sort_desc != 0,
+    };
+
+    let BrowsePage { items, total } =
+        handle
+            .engine
+            .browse(scope, sort, offset.max(0) as u32, limit.max(0).max(200) as u32);
+
+    let count = items.len();
+    let mut c_items: Vec<SynsoFileItem> = items
+        .into_iter()
+        .map(|it| {
+            let dir = it.path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+            SynsoFileItem {
+                id: it.id,
+                name: CString::new(it.name).unwrap_or_default().into_raw(),
+                dir_path: CString::new(dir).unwrap_or_default().into_raw(),
+                size: it.size as i64,
+                mtime: it.mtime,
+            }
+        })
+        .collect();
+
+    // Transfer ownership to C: shrink to cap==len, then leak the Vec's
+    // buffer (the caller frees it via synso_free_browse_result which
+    // reconstructs with Vec::from_raw_parts(ptr, len, len)).
+    c_items.shrink_to_fit();
+    let items_ptr = c_items.as_mut_ptr();
+    std::mem::forget(c_items);
+
+    SynsoBrowseResult {
+        items: if count == 0 { std::ptr::null_mut() } else { items_ptr },
+        count: count as i32,
+        total: total as i64,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn synso_free_browse_result(result: *mut SynsoBrowseResult) {
+    if result.is_null() {
+        return;
+    }
+    let result = unsafe { &mut *result };
+    if !result.items.is_null() && result.count > 0 {
+        let items =
+            unsafe { Vec::from_raw_parts(result.items, result.count as usize, result.count as usize) };
+        for item in items {
+            unsafe {
+                if !item.name.is_null() {
+                    drop(CString::from_raw(item.name));
+                }
+                if !item.dir_path.is_null() {
+                    drop(CString::from_raw(item.dir_path));
+                }
+            }
+        }
+    }
+    result.items = std::ptr::null_mut();
+    result.count = 0;
+    result.total = 0;
+}
+
+// ── Search ──
+
+#[no_mangle]
+pub extern "C" fn synso_search(
+    handle: *mut EngineHandle,
+    query: *const c_char,
+    offset: i32,
+    limit: i32,
+) -> SynsoBrowseResult {
+    let empty = SynsoBrowseResult {
+        items: std::ptr::null_mut(),
+        count: 0,
+        total: 0,
+    };
+    if handle.is_null() || query.is_null() {
+        return empty;
+    }
+    let handle = unsafe { &*handle };
+    let query_str = match unsafe { CStr::from_ptr(query) }.to_str() {
+        Ok(s) => s,
+        Err(_) => return empty,
+    };
+
+    let result = handle.engine.search(query_str, offset.max(0) as u32, limit.max(0).max(200) as u32);
+    let count = result.hits.len();
+    let mut c_items: Vec<SynsoFileItem> = result
+        .hits
+        .into_iter()
+        .map(|h| {
+            let dir = h.path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+            SynsoFileItem {
+                id: h.id,
+                name: CString::new(h.name).unwrap_or_default().into_raw(),
+                dir_path: CString::new(dir).unwrap_or_default().into_raw(),
+                size: h.size as i64,
+                mtime: h.mtime,
+            }
+        })
+        .collect();
+
+    c_items.shrink_to_fit();
+    let items_ptr = c_items.as_mut_ptr();
+    std::mem::forget(c_items);
+
+    SynsoBrowseResult {
+        items: if count == 0 { std::ptr::null_mut() } else { items_ptr },
+        count: count as i32,
+        total: result.total as i64,
+    }
+}
+
+// ── Rail counts (left sidebar, one call for all five) ──
+
+#[no_mangle]
+pub extern "C" fn synso_rail_counts(handle: *mut EngineHandle) -> *mut i64 {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let handle = unsafe { &*handle };
+    let counts = handle.engine.rail_counts();
+    let boxed: Box<[i64; 5]> = Box::new([
+        counts[0] as i64,
+        counts[1] as i64,
+        counts[2] as i64,
+        counts[3] as i64,
+        counts[4] as i64,
+    ]);
+    Box::into_raw(boxed) as *mut i64
+}
+
+// ── Library stats (status bar) ──
+
+#[no_mangle]
+pub extern "C" fn synso_library_stats(handle: *mut EngineHandle) -> SynsoLibraryStatsC {
+    let null_stats = SynsoLibraryStatsC {
+        files: 0,
+        dirs: 0,
+        total_bytes: 0,
+        hashed_first: 0,
+        hashed_full: 0,
+        hash_skipped: 0,
+        last_scan_at: -1,
+    };
+    if handle.is_null() {
+        return null_stats;
+    }
+    let handle = unsafe { &*handle };
+    let LibraryStats {
+        files,
+        dirs,
+        total_bytes,
+        hashed_first,
+        hashed_full,
+        hash_skipped,
+        last_scan_at,
+    } = handle.engine.library_stats();
+    SynsoLibraryStatsC {
+        files: files as i64,
+        dirs: dirs as i64,
+        total_bytes: total_bytes as i64,
+        hashed_first: hashed_first as i64,
+        hashed_full: hashed_full as i64,
+        hash_skipped: hash_skipped as i64,
+        last_scan_at: last_scan_at.map(|v| v as i64).unwrap_or(-1),
+    }
+}
+
+// ── Event callback ──
+
+pub type SynsoEventCallback = extern "C" fn(event_type: i32, payload_json: *const c_char);
+
+#[no_mangle]
+pub extern "C" fn synso_set_callback(handle: *mut EngineHandle, cb: SynsoEventCallback) {
+    if handle.is_null() {
+        return;
+    }
+    let handle = unsafe { &*handle };
+    let rx = handle.engine.subscribe();
+    std::thread::Builder::new()
+        .name("synso-ffi-event-forwarder".into())
+        .spawn(move || {
+            use synso_core::EngineEvent;
+            while let Ok(event) = rx.recv() {
+                let (type_id, payload) = match &event {
+                    EngineEvent::ScanProgress { done, total } => (
+                        0,
+                        format!("{{\"done\":{done},\"total\":{total}}}"),
+                    ),
+                    EngineEvent::ScanFinished { files, dirs } => (
+                        1,
+                        format!("{{\"files\":{files},\"dirs\":{dirs}}}"),
+                    ),
+                    EngineEvent::ScanFailed { errors, message } => (
+                        2,
+                        format!("{{\"errors\":{errors},\"message\":\"{message}\"}}"),
+                    ),
+                    EngineEvent::FsChanged => (3, "{}".to_string()),
+                    EngineEvent::DedupProgress { phase, done, total } => (
+                        4,
+                        format!("{{\"phase\":\"{phase:?}\",\"done\":{done},\"total\":{total}}}"),
+                    ),
+                    EngineEvent::DedupFinished { groups } => (
+                        5,
+                        format!("{{\"groups\":{groups}}}"),
+                    ),
+                };
+                if let Ok(c_payload) = CString::new(payload) {
+                    cb(type_id, c_payload.as_ptr());
+                }
+            }
+        })
+        .ok();
+}
+
+// ── Scan / dedup control ──
+
+#[no_mangle]
+pub extern "C" fn synso_scan_start(handle: *mut EngineHandle) {
+    if !handle.is_null() {
+        unsafe { &*handle }.engine.start_full_scan();
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn synso_dedup_start(handle: *mut EngineHandle) {
+    if !handle.is_null() {
+        unsafe { &*handle }.engine.dedup_start();
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+// ── Misc helpers ──
+
+#[no_mangle]
+pub extern "C" fn synso_free_string(s: *mut c_char) {
+    if !s.is_null() {
+        unsafe { drop(CString::from_raw(s)) };
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn synso_free_i64_array(p: *mut i64) {
+    if !p.is_null() {
+        unsafe { drop(Box::from_raw(p as *mut [i64; 5])) };
+    }
+}
