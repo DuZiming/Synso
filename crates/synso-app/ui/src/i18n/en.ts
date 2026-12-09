@@ -65,6 +65,7 @@ const en = {
     filter: "Filter type",
   },
   canvas: {
+    loading: "Loading…",
     searchPlaceholder: "Search names and paths…",
     cols: "Configure columns",
     colUp: "Move up",

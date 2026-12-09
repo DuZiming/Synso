@@ -72,7 +72,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
 
-use crate::browse::{self, BrowsePage, BrowseScope, BrowseSort};
+use crate::browse::{self, BrowsePage, BrowseScope, BrowseSort, BrowseSortKey};
 use crate::dedup::{self, DedupPage, DedupState, DupeGroup, StoredGroup};
 use crate::dimensions::{ColdReader, FileDetail};
 use crate::hotindex::HotIndex;
@@ -237,7 +237,7 @@ pub struct Engine {
     /// Sorted slot vectors for the library browser (v1 UI plan 1 ·
     /// Task 3), keyed by (scope, sort) and invalidated by the hot
     /// index's epoch. See `browse::BrowseCache`.
-    browse_cache: browse::BrowseCache,
+    browse_cache: Arc<browse::BrowseCache>,
     /// In-memory copy of the persisted settings, preheated in [`open`]
     /// and refreshed by [`Engine::set_settings`]. `settings()` serves
     /// this — NEVER the store mutex, which the hot-index load and full
@@ -348,15 +348,16 @@ impl Engine {
             db_path: db_path.to_path_buf(),
             watcher: Mutex::new(None),
             dedup,
-            browse_cache: browse::BrowseCache::new(),
+            browse_cache: Arc::new(browse::BrowseCache::new()),
             settings_cache: Mutex::new(initial_settings.clone()),
             tiers: Arc::new(Mutex::new(TierCache::new(initial_settings.memory_policy()))),
             cold: std::sync::Mutex::new(ColdReader::open(db_path)?),
             heat_keepalive: Mutex::new(Some(heat_tx)),
         };
+        let browse_cache = Arc::clone(&engine.browse_cache);
         if let Err(err) = thread::Builder::new()
             .name("synso-hot-load".into())
-            .spawn(move || reload_hot_index(&store, &hot))
+            .spawn(move || reload_hot_index(&store, &hot, &browse_cache))
         {
             log::error!("synso: failed to spawn the hot-index loader: {err}");
         }
@@ -811,6 +812,61 @@ impl Engine {
     pub fn browse_total(&self, scope: BrowseScope) -> u64 {
         let hot = read_unpoisoned(&self.hot);
         browse::total_of(&hot, &scope)
+    }
+
+    /// All five rail badge counts in ONE hot-lock acquisition — the
+    /// batched replacement for five separate `browse_total` invokes
+    /// (each one an IPC message through the WebView2 bridge, which
+    /// accumulates).
+    pub fn rail_counts(&self) -> [u64; 5] {
+        let hot = read_unpoisoned(&self.hot);
+        [
+            browse::total_of(&hot, &BrowseScope::All),
+            browse::total_of(&hot, &BrowseScope::ByType { t: browse::ExtKind::Image }),
+            browse::total_of(&hot, &BrowseScope::ByType { t: browse::ExtKind::Video }),
+            browse::total_of(&hot, &BrowseScope::ByType { t: browse::ExtKind::Audio }),
+            browse::total_of(&hot, &BrowseScope::ByType { t: browse::ExtKind::Doc }),
+        ]
+    }
+
+    /// Pre-builds the sorted vectors for the five default rail views
+    /// (All/Image/Video/Audio/Doc × path-asc, the Canvas default sort)
+    /// on a background thread. Called after the hot index loads — the
+    /// user's first click on any rail item then hits a warm cache instead
+    /// of waiting 1–2s for a 1.34M-slot sort. The read lock is released
+    /// between scopes so watcher writes can interleave.
+    pub fn prewarm_browse(&self) {
+        let hot = Arc::clone(&self.hot);
+        let cache = Arc::clone(&self.browse_cache);
+        let spawned = thread::Builder::new()
+            .name("synso-browse-prewarm".into())
+            .spawn(move || {
+                let sort = BrowseSort { key: BrowseSortKey::Path, desc: false };
+                let scopes = [
+                    BrowseScope::All,
+                    BrowseScope::ByType { t: browse::ExtKind::Image },
+                    BrowseScope::ByType { t: browse::ExtKind::Video },
+                    BrowseScope::ByType { t: browse::ExtKind::Audio },
+                    BrowseScope::ByType { t: browse::ExtKind::Doc },
+                ];
+                for scope in &scopes {
+                    {
+                        let hot_guard = read_unpoisoned(&hot);
+                        let v = cache.get_or_build(&hot_guard, scope, &sort);
+                        log::info!(
+                            "synso: prewarm {:?} → {} slots",
+                            scope,
+                            v.len()
+                        );
+                    }
+                    // Yield between scopes so watcher writes can sneak in.
+                    thread::sleep(Duration::from_millis(50));
+                }
+                log::info!("synso: browse prewarm complete");
+            });
+        if let Err(err) = spawned {
+            log::warn!("synso: browse prewarm thread failed to spawn: {err}");
+        }
     }
 
     /// [`Engine::search`] over an already-parsed query (see
@@ -1592,9 +1648,35 @@ fn alive_aggregates(hot: &HotIndex, groups: &[StoredGroup]) -> (u64, u64) {
 
 /// Loads a fresh hot index from the store and swaps it in, under the store
 /// mutex (callers already holding it use [`reload_hot_index_locked`]).
-fn reload_hot_index(store: &Arc<Mutex<Store>>, hot: &Arc<RwLock<HotIndex>>) {
+fn reload_hot_index(
+    store: &Arc<Mutex<Store>>,
+    hot: &Arc<RwLock<HotIndex>>,
+    browse_cache: &Arc<browse::BrowseCache>,
+) {
     let guard = lock_unpoisoned(store);
     reload_hot_index_locked(&guard, hot);
+    drop(guard);
+    // Warm the browse sorted caches so the user's first click on any
+    // rail item is a cache hit, not a 1–2s sort wait.
+    let hot = Arc::clone(hot);
+    let cache = Arc::clone(browse_cache);
+    let sort = BrowseSort { key: BrowseSortKey::Path, desc: false };
+    let scopes = [
+        BrowseScope::All,
+        BrowseScope::ByType { t: browse::ExtKind::Image },
+        BrowseScope::ByType { t: browse::ExtKind::Video },
+        BrowseScope::ByType { t: browse::ExtKind::Audio },
+        BrowseScope::ByType { t: browse::ExtKind::Doc },
+    ];
+    for scope in &scopes {
+        {
+            let hot_guard = read_unpoisoned(&hot);
+            let v = cache.get_or_build(&hot_guard, scope, &sort);
+            log::info!("synso: prewarm {:?} → {} slots", scope, v.len());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    log::info!("synso: browse prewarm complete");
 }
 
 fn reload_hot_index_locked(store: &Store, hot: &Arc<RwLock<HotIndex>>) {

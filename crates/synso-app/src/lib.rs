@@ -175,6 +175,7 @@ pub fn run() {
             commands::search,
             commands::browse,
             commands::browse_total,
+            commands::rail_counts,
             commands::library_stats,
             commands::parse_preview,
             commands::open_path,

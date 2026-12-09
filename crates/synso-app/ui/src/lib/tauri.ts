@@ -89,6 +89,12 @@ export function browseTotal(scope: BrowseScope): Promise<number> {
   return invoke("browse_total", { scope });
 }
 
+/** All five rail badge counts in one invoke (the batched replacement
+ * for five browseTotal calls — one IPC message, one lock). */
+export function railCounts(): Promise<[number, number, number, number, number]> {
+  return invoke("rail_counts");
+}
+
 /** The status-bar snapshot: library shape + hashing progress. Cheap
  * enough to poll (10s) and refresh on scan/dedup events. */
 export function libraryStats(): Promise<LibraryStats> {

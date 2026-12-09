@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { t } from "../i18n";
-  import { browseTotal } from "../lib/tauri";
+  import { railCounts } from "../lib/tauri";
   import type { BrowseScope, ExtKind } from "../lib/types";
   import type { Nav, NavView } from "../lib/nav";
 
@@ -51,18 +51,14 @@
   }
 
   async function refreshCounts(): Promise<void> {
-    const next: Record<string, number> = {};
-    for (const entry of library) {
-      try {
-        // Fast path: a plain tally (no sort behind it) — the full browse
-        // re-sorted 1.3M slots per badge and joined the watcher storms
-        // into a CPU/memory runaway.
-        next[entry.id] = await browseTotal(entry.view.scope);
-      } catch {
-        next[entry.id] = counts[entry.id] ?? 0; // engine busy: keep the last value
-      }
+    try {
+      // Batched: ONE invoke returns all five counts (was 5 separate
+      // browseTotal calls = 5 IPC messages per refresh).
+      const [all, image, video, audio, doc] = await railCounts();
+      counts = { all, image, video, audio, doc };
+    } catch {
+      // Engine busy: keep the last values.
     }
-    counts = next;
   }
 
   // Watcher storms emit fs-changed every second on busy machines — the

@@ -100,10 +100,15 @@
     snapStore = store;
     unsubStore = store.subscribe(() => {
       snapStore = store; // snapshot identity churn triggers the deriveds
-      // spec §5:默认选中第一个 —— 每个数据源首次到货选中首行一次。
+      // spec §5:默认选中第一个 — visual highlight ONLY (set activeId
+      // directly). Calling onSelect would fire a fileDetail invoke (one
+      // more IPC message per scope switch); the detail panel updates
+      // on the user's first explicit click instead.
       if (!autoSelected && store.snapshot.items.length > 0) {
         autoSelected = true;
-        untrack(() => onSelect(store.snapshot.items[0].id));
+        untrack(() => {
+          activeId = store.snapshot.items[0].id;
+        });
       }
     });
     store.ensure(0, 40);
@@ -257,6 +262,13 @@
     {/snippet}
   </Toolbar>
 
+  {#if snapStore.snapshot.state === "loading" && snapStore.snapshot.items.length === 0}
+    <div class="loading glass" role="status">
+      <div class="spinner" aria-hidden="true"></div>
+      <span>{$t("canvas.loading")}</span>
+    </div>
+  {/if}
+
   <ListView
     items={snapStore.snapshot.items}
     offset={snapStore.snapshot.offset}
@@ -276,6 +288,33 @@
 </div>
 
 <style>
+  .loading {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    transform: translate(-50%, -50%);
+    z-index: 10;
+    border-radius: var(--radius-m);
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--text-2);
+  }
+  .spinner {
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation-duration: 2s; }
+  }
   .canvas {
     flex: 1;
     min-width: 0;

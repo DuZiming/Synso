@@ -30,6 +30,8 @@
   // svelte-ignore state_referenced_locally
   let snap = $state<NavSnapshot>(nav.snapshot);
   let activeItem = $state<BrowseItem | null>(null);
+  // ?p=rail,status,detail,canvas 子集白名单(调试;缺省全开)
+  const parts = new Set((new URLSearchParams(location.search).get("p") ?? "rail,status,detail,canvas").split(","));
 
   onMount(() => {
     const un = nav.subscribe(() => (snap = nav.snapshot));
@@ -76,24 +78,32 @@
   </TitleBar>
 
   <div class="body">
-    <LeftRail {nav} />
+    {#if parts.has("rail")}
+      <LeftRail {nav} />
+    {/if}
 
-    <main class="canvas glass">
+    <main class="canvas">
       {#if snap.current.kind === "tool" && snap.current.tool === "dedup"}
         <DedupView />
       {:else if snap.current.kind === "tool" && snap.current.tool === "flame"}
         <FlameView />
       {:else if snap.current.kind === "settings"}
         <SettingsView />
-      {:else}
+      {:else if parts.has("canvas")}
         <Canvas {nav} title={titleFor(snap.current)} onselect={(it) => (activeItem = it)} />
+      {:else}
+        <div class="soon">canvas off</div>
       {/if}
     </main>
 
-    <DetailPanel file={activeItem} />
+    {#if parts.has("detail")}
+      <DetailPanel file={activeItem} />
+    {/if}
   </div>
 
-  <StatusBar />
+  {#if parts.has("status")}
+    <StatusBar />
+  {/if}
 </div>
 
 <style>
@@ -116,6 +126,11 @@
     border-radius: var(--radius-m);
     overflow: hidden auto;
     padding: 10px 12px;
+    /* Design-spec alignment: the canvas is a TRANSPARENT area floating on
+     * the light field — NOT a glass panel (spec §5). A backdrop-filter
+     * here meant the 700×560 blur texture recomputed every scroll frame,
+     * a major GPU cost. Glass belongs to the small floating panels. */
+    background: transparent;
   }
   .quick {
     width: 28px;

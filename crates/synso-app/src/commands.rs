@@ -230,6 +230,17 @@ pub async fn browse_total(state: State<'_, AppState>, scope: BrowseScope) -> Res
     Ok(state.engine.browse_total(scope))
 }
 
+/// All five rail badge counts (All/Image/Video/Audio/Doc) in ONE invoke
+/// and one hot-lock acquisition — the batched replacement for five
+/// `browse_total` calls (each an IPC message through the WebView2
+/// bridge, which accumulates memory per message).
+// Sync is safe: one hot-read lock held for the O(n) tallies (~30ms at
+// 1.3M files × 5), no store mutex.
+#[tauri::command]
+pub fn rail_counts(state: State<'_, AppState>) -> [u64; 5] {
+    state.engine.rail_counts()
+}
+
 /// The status-bar snapshot (v1 UI plan 1 · Task 4, spec §9): library
 /// shape + hashing progress + last-scan stamp. See `LibraryStats` for
 /// each field's source (live row counts vs cumulative meta counters).

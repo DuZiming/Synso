@@ -138,6 +138,24 @@
             >
           </li>
         {/each}
+        <li>
+          <span class="vol">JS 堆</span>
+          <span class="num"
+            >{(performance as unknown as { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } })
+              .memory
+              ? Math.round(
+                  (performance as unknown as { memory: { usedJSHeapSize: number } }).memory
+                    .usedJSHeapSize / 1048576,
+                ) +
+                " MB / " +
+                Math.round(
+                  (performance as unknown as { memory: { totalJSHeapSize: number } }).memory
+                    .totalJSHeapSize / 1048576,
+                ) +
+                " MB"
+              : "—"}</span
+          >
+        </li>
       </ul>
       <div class="queue">
         <button disabled title={$t("status.pauseSoon")}>{$t("status.pause")}</button>

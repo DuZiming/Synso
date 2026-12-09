@@ -66,6 +66,7 @@ const zh: Dict = {
     filter: "筛选类型",
   },
   canvas: {
+    loading: "加载中…",
     searchPlaceholder: "搜索文件名/路径…",
     cols: "配置列",
     colUp: "上移",

@@ -5,12 +5,12 @@
 
 type Invoke = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
 
-const FAKE_TOTAL = 800_000;
+const FAKE_TOTAL = 1_346_000;
 
 function itemAt(i: number) {
   return {
     id: i + 1,
-    path: `D:\\素材库\\分组${Math.floor(i / 500)}\\file_${i}.mp4`,
+    path: `D:\\素材库\\婚礼剪辑项目\\4K 原片\\机位A_现场花絮与收音素材_${Math.floor(i / 40)}\\file_${i}.mp4`,
     name: `file_${i}.mp4`,
     size: 1_000_000 + ((i * 7919) % 400_000_000),
     mtime: 1_700_000_000 + ((i * 13) % 31_536_000),
@@ -70,8 +70,8 @@ const invoke: Invoke = async (cmd, args) => {
         { path: "D:\\", label: "素材", total_bytes: 4e12, available_bytes: 0.8e12 },
       ];
     case "plugin:event|listen":
-      // v2's listen() registers through the event plugin's invoke; the
-      // id is opaque. No real events will ever fire.
+      // handled by the registry above via window.__TAURI__.event.listen —
+      // this invoke path is not used in the mock wiring
       return Math.floor(Math.random() * 1e9);
     case "plugin:event|unlisten":
       return null;
@@ -87,6 +87,27 @@ const invoke: Invoke = async (cmd, args) => {
   }
 };
 
+// Real-condition emulation: a REAL event registry (Tauri v2's listen goes
+// through plugin:event|invoke, so handlers registered via listen() land
+// here), plus a watcher-storm driver — the real machine emits fs-changed
+// every 1-2 seconds (Temp churn), and the leak reproduced only under
+// that stream.
+type Handler = (payload: unknown) => void;
+const eventHandlers = new Map<string, Set<Handler>>();
+let nextEventId = 1;
+
+(window as never as Record<string, unknown>).__mockEmit = (name: string, payload?: unknown) => {
+  for (const h of eventHandlers.get(name) ?? []) h(payload);
+};
+
+// The storm: fs-changed like the real Temp/.cc-switch churn. ARMED via
+// window.__stormOn; rate via window.__stormMs (default 1500ms — the real
+// machine's pace; tests accelerate to 150ms for hours-equivalent exposure).
+setInterval(() => {
+  const w = window as never as Record<string, unknown>;
+  if (w.__stormOn) w.__mockEmit("fs-changed");
+}, 150);
+
 // @tauri-apps/api v2 reads window.__TAURI_INTERNALS__ (invoke + metadata)
 // and window.__TAURI__.event.listen for the event API.
 (window as never as Record<string, unknown>).__TAURI_INTERNALS__ = {
@@ -97,7 +118,16 @@ const invoke: Invoke = async (cmd, args) => {
 };
 (window as never as Record<string, unknown>).__TAURI__ = {
   event: {
-    listen: async () => () => {},
+    listen: async (name: string, handler: Handler) => {
+      let set = eventHandlers.get(name);
+      if (!set) {
+        set = new Set();
+        eventHandlers.set(name, set);
+      }
+      set.add(handler);
+      const id = nextEventId++;
+      return () => set?.delete(handler);
+    },
     emit: async () => {},
   },
   window: {
