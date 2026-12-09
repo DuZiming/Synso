@@ -152,4 +152,23 @@ mod tests {
         assert_eq!(result.count, 0);
         assert_eq!(result.total, 0);
     }
+
+    #[test]
+    fn test_set_callback_no_crash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("cb_test.db");
+        let db_c = CString::new(db.to_str().unwrap()).unwrap();
+        let handle = synso_engine_open(db_c.as_ptr());
+        assert!(!handle.is_null());
+
+        // Set a no-op callback — verifies the spawn + drain machinery
+        // doesn't crash or deadlock.
+        extern "C" fn noop_cb(_type: i32, _payload: *const std::os::raw::c_char) {}
+        synso_set_callback(handle, noop_cb);
+
+        // Give the forwarder thread a moment, then close (which drops
+        // the engine and disconnects the channel).
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        synso_engine_close(handle);
+    }
 }
