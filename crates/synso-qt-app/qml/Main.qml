@@ -49,6 +49,7 @@ ApplicationWindow {
             LeftRail {
                 Layout.preferredWidth: 190
                 Layout.fillHeight: true
+                onNavigateTo: (page) => root.currentPage = page
             }
 
             // Content area: switch between library and capacity map

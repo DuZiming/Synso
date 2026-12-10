@@ -8,6 +8,9 @@ import QtQuick.Layouts
 Rectangle {
     id: root
 
+    // Navigation signal — Main.qml connects this to switch pages
+    signal navigateTo(string page)
+
     radius: 14
     color: Qt.rgba(1, 1, 1, 0.75)
     border.color: "#e0e0e0"
@@ -148,13 +151,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    var main = root.parent;
-                    while (main && main.currentPage === undefined) main = main.parent;
-                    if (main) {
-                        main.currentPage = main.currentPage === "capacity" ? "library" : "capacity";
-                    }
-                }
+                onClicked: root.navigateTo("capacity")
             }
         }
 
@@ -180,13 +177,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    var main = root.parent;
-                    while (main && main.currentPage === undefined) main = main.parent;
-                    if (main) {
-                        main.currentPage = main.currentPage === "dedup" ? "library" : "dedup";
-                    }
-                }
+                onClicked: root.navigateTo("dedup")
             }
         }
 
@@ -214,13 +205,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    var main = root.parent;
-                    while (main && main.currentPage === undefined) main = main.parent;
-                    if (main) {
-                        main.currentPage = main.currentPage === "settings" ? "library" : "settings";
-                    }
-                }
+                onClicked: root.navigateTo("settings")
             }
         }
     }
