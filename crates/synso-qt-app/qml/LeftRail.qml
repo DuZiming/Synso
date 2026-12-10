@@ -116,6 +116,7 @@ Rectangle {
                     onClicked: {
                         root.selectedIndex = index
                         fileModel.scopeJson = modelData.scope
+                        root.navigateTo("library")  // always return to library view
                     }
                 }
             }
