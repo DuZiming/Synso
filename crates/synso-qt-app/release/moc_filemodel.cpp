@@ -41,8 +41,16 @@ static constexpr auto qt_meta_stringdata_ZN9FileModelE = QtMocHelpers::stringDat
     "totalCountChanged",
     "",
     "scopeJsonChanged",
+    "queryChanged",
+    "searchModeChanged",
+    "detailData",
+    "QVariant",
+    "row",
+    "role",
     "totalCount",
-    "scopeJson"
+    "scopeJson",
+    "query",
+    "searchMode"
 );
 #else  // !QT_MOC_HAS_STRINGDATA
 #error "qtmochelpers.h not found or too old."
@@ -54,24 +62,36 @@ Q_CONSTINIT static const uint qt_meta_data_ZN9FileModelE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-       2,   14, // methods
-       2,   28, // properties
+       5,   14, // methods
+       4,   53, // properties
        0,    0, // enums/sets
        0,    0, // constructors
        0,       // flags
-       2,       // signalCount
+       4,       // signalCount
 
  // signals: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,   26,    2, 0x06,    3 /* Public */,
-       3,    0,   27,    2, 0x06,    4 /* Public */,
+       1,    0,   44,    2, 0x06,    5 /* Public */,
+       3,    0,   45,    2, 0x06,    6 /* Public */,
+       4,    0,   46,    2, 0x06,    7 /* Public */,
+       5,    0,   47,    2, 0x06,    8 /* Public */,
+
+ // methods: name, argc, parameters, tag, flags, initial metatype offsets
+       6,    2,   48,    2, 0x02,    9 /* Public */,
 
  // signals: parameters
     QMetaType::Void,
     QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+
+ // methods: parameters
+    0x80000000 | 7, QMetaType::Int, QMetaType::QString,    8,    9,
 
  // properties: name, type, flags, notifyId, revision
-       4, QMetaType::LongLong, 0x00015001, uint(0), 0,
-       5, QMetaType::QString, 0x00015103, uint(1), 0,
+      10, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      11, QMetaType::QString, 0x00015103, uint(1), 0,
+      12, QMetaType::QString, 0x00015103, uint(2), 0,
+      13, QMetaType::Bool, 0x00015001, uint(3), 0,
 
        0        // eod
 };
@@ -87,12 +107,24 @@ Q_CONSTINIT const QMetaObject FileModel::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<qint64, std::true_type>,
         // property 'scopeJson'
         QtPrivate::TypeAndForceComplete<QString, std::true_type>,
+        // property 'query'
+        QtPrivate::TypeAndForceComplete<QString, std::true_type>,
+        // property 'searchMode'
+        QtPrivate::TypeAndForceComplete<bool, std::true_type>,
         // Q_OBJECT / Q_GADGET
         QtPrivate::TypeAndForceComplete<FileModel, std::true_type>,
         // method 'totalCountChanged'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'scopeJsonChanged'
-        QtPrivate::TypeAndForceComplete<void, std::false_type>
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'queryChanged'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'searchModeChanged'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'detailData'
+        QtPrivate::TypeAndForceComplete<QVariant, std::false_type>,
+        QtPrivate::TypeAndForceComplete<int, std::false_type>,
+        QtPrivate::TypeAndForceComplete<const QString &, std::false_type>
     >,
     nullptr
 } };
@@ -104,6 +136,10 @@ void FileModel::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, v
         switch (_id) {
         case 0: _t->totalCountChanged(); break;
         case 1: _t->scopeJsonChanged(); break;
+        case 2: _t->queryChanged(); break;
+        case 3: _t->searchModeChanged(); break;
+        case 4: { QVariant _r = _t->detailData((*reinterpret_cast< std::add_pointer_t<int>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])));
+            if (_a[0]) *reinterpret_cast< QVariant*>(_a[0]) = std::move(_r); }  break;
         default: ;
         }
     }
@@ -123,12 +159,28 @@ void FileModel::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, v
                 return;
             }
         }
+        {
+            using _q_method_type = void (FileModel::*)();
+            if (_q_method_type _q_method = &FileModel::queryChanged; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 2;
+                return;
+            }
+        }
+        {
+            using _q_method_type = void (FileModel::*)();
+            if (_q_method_type _q_method = &FileModel::searchModeChanged; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 3;
+                return;
+            }
+        }
     }
     if (_c == QMetaObject::ReadProperty) {
         void *_v = _a[0];
         switch (_id) {
         case 0: *reinterpret_cast< qint64*>(_v) = _t->totalCount(); break;
         case 1: *reinterpret_cast< QString*>(_v) = _t->scopeJson(); break;
+        case 2: *reinterpret_cast< QString*>(_v) = _t->query(); break;
+        case 3: *reinterpret_cast< bool*>(_v) = _t->searchMode(); break;
         default: break;
         }
     }
@@ -136,6 +188,7 @@ void FileModel::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, v
         void *_v = _a[0];
         switch (_id) {
         case 1: _t->setScopeJson(*reinterpret_cast< QString*>(_v)); break;
+        case 2: _t->setQuery(*reinterpret_cast< QString*>(_v)); break;
         default: break;
         }
     }
@@ -160,20 +213,20 @@ int FileModel::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 2)
+        if (_id < 5)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 2;
+        _id -= 5;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 2)
+        if (_id < 5)
             *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
-        _id -= 2;
+        _id -= 5;
     }
     if (_c == QMetaObject::ReadProperty || _c == QMetaObject::WriteProperty
             || _c == QMetaObject::ResetProperty || _c == QMetaObject::BindableProperty
             || _c == QMetaObject::RegisterPropertyMetaType) {
         qt_static_metacall(this, _c, _id, _a);
-        _id -= 2;
+        _id -= 4;
     }
     return _id;
 }
@@ -188,5 +241,17 @@ void FileModel::totalCountChanged()
 void FileModel::scopeJsonChanged()
 {
     QMetaObject::activate(this, &staticMetaObject, 1, nullptr);
+}
+
+// SIGNAL 2
+void FileModel::queryChanged()
+{
+    QMetaObject::activate(this, &staticMetaObject, 2, nullptr);
+}
+
+// SIGNAL 3
+void FileModel::searchModeChanged()
+{
+    QMetaObject::activate(this, &staticMetaObject, 3, nullptr);
 }
 QT_WARNING_POP

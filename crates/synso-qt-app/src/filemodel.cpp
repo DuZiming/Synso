@@ -1,11 +1,10 @@
 #include "filemodel.h"
 #include "engine_bridge.h"
 #include <QDateTime>
+#include <QTimer>
 #include <QDebug>
 
 FileModel::FileModel(QObject* parent) : QAbstractListModel(parent) {
-    // Load initial data after the event loop starts (engine may still
-    // be warming the hot index — the browse call handles that).
     QTimer::singleShot(200, this, &FileModel::reload);
 }
 
@@ -16,14 +15,31 @@ void FileModel::setScopeJson(const QString& json) {
     reload();
 }
 
+void FileModel::setQuery(const QString& q) {
+    if (m_query == q) return;
+    m_query = q;
+    emit queryChanged();
+    emit searchModeChanged();
+    // Debounce: reload after 200ms of no typing
+    QTimer::singleShot(200, this, &FileModel::reload);
+}
+
 void FileModel::reload() {
     auto* bridge = EngineBridge::instance();
     if (!bridge) return;
 
-    auto result = bridge->browse(m_scopeJson.toUtf8(), m_sortKey,
-                                  m_sortDesc, 0, 1);
-    m_total = result.total;
-    bridge->freeBrowseResult(&result);
+    if (searchMode()) {
+        // Search mode: use synso_search
+        auto result = bridge->search(m_query, 0, 1);
+        m_total = result.total;
+        bridge->freeBrowseResult(&result);
+    } else {
+        // Browse mode: use synso_browse
+        auto result = bridge->browse(m_scopeJson.toUtf8(), m_sortKey,
+                                       m_sortDesc, 0, 1);
+        m_total = result.total;
+        bridge->freeBrowseResult(&result);
+    }
 
     m_cache.clear();
     m_cacheStart = -1;
@@ -38,18 +54,20 @@ int FileModel::rowCount(const QModelIndex& parent) const {
     return static_cast<int>(qMin<qint64>(m_total, 2000000));
 }
 
-void FileModel::ensureCached(int row) const {
-    if (row >= m_cacheStart && row < m_cacheStart + m_cache.size()) return;
-
+void FileModel::fetchPage(int offset, int limit) const {
     auto* bridge = EngineBridge::instance();
     if (!bridge) return;
 
-    int fetchStart = qMax(0, row - CACHE_ROWS / 4);
-    auto result = bridge->browse(m_scopeJson.toUtf8(), m_sortKey,
-                                  m_sortDesc, fetchStart, CACHE_ROWS);
+    SynsoBrowseResult result;
+    if (searchMode()) {
+        result = bridge->search(m_query, offset, limit);
+    } else {
+        result = bridge->browse(m_scopeJson.toUtf8(), m_sortKey,
+                                  m_sortDesc, offset, limit);
+    }
 
     m_cache.clear();
-    m_cacheStart = fetchStart;
+    m_cacheStart = offset;
     m_cache.reserve(result.count);
 
     for (int i = 0; i < result.count; i++) {
@@ -64,6 +82,13 @@ void FileModel::ensureCached(int row) const {
     }
 
     bridge->freeBrowseResult(&result);
+}
+
+void FileModel::ensureCached(int row) const {
+    if (row >= m_cacheStart && row < m_cacheStart + m_cache.size()) return;
+
+    int fetchStart = qMax(0, row - CACHE_ROWS / 4);
+    fetchPage(fetchStart, CACHE_ROWS);
 }
 
 QVariant FileModel::data(const QModelIndex& index, int role) const {
@@ -84,7 +109,7 @@ QVariant FileModel::data(const QModelIndex& index, int role) const {
         double s = static_cast<double>(cr.size);
         if (s < 1024) return QString("%1 B").arg(cr.size);
         if (s < 1048576) return QString::asprintf("%.1f KB", s / 1024);
-        if (s < 1073741824) return QString::asprintf("%.1f MB", s / 1048576);
+        if (s < 1073741824) return QString::asprintf("%.1f MB", s / 1073741824);
         return QString::asprintf("%.1f GB", s / 1073741824);
     }
     case MtimeTextRole: {
@@ -94,6 +119,30 @@ QVariant FileModel::data(const QModelIndex& index, int role) const {
     case IdRole:
         return cr.id;
     }
+    return {};
+}
+
+QVariant FileModel::detailData(int row, const QString& role) {
+    if (row < 0 || row >= m_total) return {};
+    ensureCached(row);
+    int ci = row - m_cacheStart;
+    if (ci < 0 || ci >= m_cache.size()) return {};
+    const CachedRow& cr = m_cache[ci];
+
+    if (role == "name") return cr.name;
+    if (role == "path") return cr.dirPath + "/" + cr.name;
+    if (role == "sizeText") {
+        double s = static_cast<double>(cr.size);
+        if (s < 1024) return QString("%1 B").arg(cr.size);
+        if (s < 1048576) return QString::asprintf("%.1f KB", s / 1024);
+        if (s < 1073741824) return QString::asprintf("%.1f MB", s / 1073741824);
+        return QString::asprintf("%.1f GB", s / 1073741824);
+    }
+    if (role == "mtimeText") {
+        if (cr.mtime <= 0) return "—";
+        return QDateTime::fromSecsSinceEpoch(cr.mtime).toString("yyyy-MM-dd hh:mm");
+    }
+    if (role == "dirPath") return cr.dirPath;
     return {};
 }
 

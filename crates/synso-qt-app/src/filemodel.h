@@ -12,6 +12,8 @@ class FileModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(qint64 totalCount READ totalCount NOTIFY totalCountChanged)
     Q_PROPERTY(QString scopeJson READ scopeJson WRITE setScopeJson NOTIFY scopeJsonChanged)
+    Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
+    Q_PROPERTY(bool searchMode READ searchMode NOTIFY searchModeChanged)
 
 public:
     enum Roles {
@@ -31,16 +33,26 @@ public:
     qint64 totalCount() const { return m_total; }
     QString scopeJson() const { return m_scopeJson; }
     void setScopeJson(const QString& json);
+    QString query() const { return m_query; }
+    void setQuery(const QString& q);
+    bool searchMode() const { return !m_query.trimmed().isEmpty(); }
+
+    // Detail data for the right panel (current selection)
+    Q_INVOKABLE QVariant detailData(int row, const QString& role);
 
 signals:
     void totalCountChanged();
     void scopeJsonChanged();
+    void queryChanged();
+    void searchModeChanged();
 
 private:
     void reload();
     void ensureCached(int row) const;
+    void fetchPage(int offset, int limit) const;
 
     QString m_scopeJson = "{\"kind\":\"all\"}";
+    QString m_query;
     int m_sortKey = 1; // Path
     bool m_sortDesc = false;
     qint64 m_total = 0;
