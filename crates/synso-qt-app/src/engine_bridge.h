@@ -31,6 +31,10 @@ public:
     int64_t* railCounts();
     void freeRailCounts(int64_t* counts);
 
+    // Capacity tree (JSON string, caller frees with synso_free_string)
+    QByteArray capacityTree(const QString& rootPath, int depth);
+    void freeString(char* s);
+
     // Stats properties
     qint64 totalFiles() const { return m_stats.files; }
     qint64 totalDirs() const { return m_stats.dirs; }

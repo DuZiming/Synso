@@ -356,6 +356,53 @@ pub extern "C" fn synso_set_callback(handle: *mut EngineHandle, cb: SynsoEventCa
         .ok();
 }
 
+// ── Capacity tree (for the sunburst chart) ──
+
+#[no_mangle]
+pub extern "C" fn synso_capacity_tree(
+    handle: *mut EngineHandle,
+    root_path: *const c_char,
+    depth: i32,
+) -> *mut c_char {
+    if handle.is_null() || root_path.is_null() {
+        return std::ptr::null_mut();
+    }
+    let handle = unsafe { &*handle };
+    let root = match unsafe { CStr::from_ptr(root_path) }.to_str() {
+        Ok(s) => s.to_string(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+
+    match handle.engine.size_tree(&root, depth as u8, 12) {
+        Some(node) => {
+            let json = size_node_to_json(&node);
+            match CString::new(json) {
+                Ok(c) => c.into_raw(),
+                Err(_) => std::ptr::null_mut(),
+            }
+        }
+        None => std::ptr::null_mut(),
+    }
+}
+
+fn size_node_to_json(node: &synso_core::SizeNode) -> String {
+    let mut s = format!(
+        "{{\"name\":\"{}\",\"bytes\":{}",
+        node.name.replace('\\', "\\\\").replace('"', "\\\""),
+        node.size
+    );
+    if !node.children.is_empty() {
+        s.push_str(",\"children\":[");
+        for (i, child) in node.children.iter().enumerate() {
+            if i > 0 { s.push(','); }
+            s.push_str(&size_node_to_json(child));
+        }
+        s.push(']');
+    }
+    s.push('}');
+    s
+}
+
 // ── Scan / dedup control ──
 
 #[no_mangle]

@@ -68,6 +68,11 @@ SynsoLibraryStatsC synso_library_stats(SynsoEngineHandle* handle);
 typedef void (*SynsoEventCallback)(int32_t event_type, const char* payload_json);
 void synso_set_callback(SynsoEngineHandle* handle, SynsoEventCallback cb);
 
+// ── Capacity tree (sunburst chart) ──
+
+char* synso_capacity_tree(SynsoEngineHandle* handle,
+                            const char* root_path, int32_t depth);
+
 // ── Scan / dedup control ──
 
 void synso_scan_start(SynsoEngineHandle* handle);

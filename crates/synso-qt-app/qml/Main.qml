@@ -7,6 +7,7 @@ ApplicationWindow {
     width: 1100
     height: 720
     visible: true
+    property string currentPage: "library"  // "library" | "capacity"
     title: "Synso — " + (fileModel.totalCount || 0) + " files"
 
     // ── 光域背景 ──
@@ -50,19 +51,37 @@ ApplicationWindow {
                 Layout.fillHeight: true
             }
 
-            // 中栏:文件列表(含搜索)
-            FileCanvas {
-                id: canvas
+            // Content area: switch between library and capacity map
+            StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-            }
+                currentIndex: root.currentPage === "library" ? 0 : 1
 
-            // 右栏:详情面板
-            DetailPanel {
-                id: detail
-                Layout.preferredWidth: 220
-                Layout.fillHeight: true
-                selectedRow: canvas.currentRow
+                // Library view (file list + detail)
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 10
+
+                    FileCanvas {
+                        id: canvas
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                    }
+
+                    DetailPanel {
+                        id: detail
+                        Layout.preferredWidth: 220
+                        Layout.fillHeight: true
+                        selectedRow: canvas.currentRow
+                    }
+                }
+
+                // Capacity map view
+                CapacityMap {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                }
             }
         }
 

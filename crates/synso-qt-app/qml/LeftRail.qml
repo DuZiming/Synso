@@ -125,5 +125,38 @@ Rectangle {
             text: "  检索 (即将上线)"
             font.pixelSize: 12; color: "#c0c0c0"
         }
+
+        // Capacity map entry
+        Rectangle {
+            width: root.width - 24
+            height: 32
+            radius: 8
+            color: capMapMa.containsMouse ? "#f0f0f0" : "transparent"
+            border.width: 1
+            border.color: capMapMa.containsMouse ? "#d0d0d0" : "transparent"
+
+            Text {
+                anchors {
+                    left: parent.left; leftMargin: 10
+                    verticalCenter: parent.verticalCenter
+                }
+                text: "容量地图"
+                font.pixelSize: 13; color: "#59626d"
+            }
+            MouseArea {
+                id: capMapMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    // Toggle: click again to go back to library
+                    var main = root.parent;
+                    while (main && main.currentPage === undefined) main = main.parent;
+                    if (main) {
+                        main.currentPage = main.currentPage === "capacity" ? "library" : "capacity";
+                    }
+                }
+            }
+        }
     }
 }
