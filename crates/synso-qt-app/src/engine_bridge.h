@@ -23,6 +23,9 @@ public:
 
     void open(const QString& dbPath);
 
+    Q_INVOKABLE void scanStart();
+    Q_INVOKABLE void dedupStart();
+
     // Expose raw handle for DedupModel etc. (calls C API directly)
     SynsoEngineHandle* handle() const { return m_handle; }
 

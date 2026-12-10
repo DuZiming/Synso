@@ -48,6 +48,8 @@ static constexpr auto qt_meta_stringdata_ZN12EngineBridgeE = QtMocHelpers::strin
     "total",
     "dedupFinished",
     "groups",
+    "scanStart",
+    "dedupStart",
     "totalFiles",
     "totalDirs",
     "totalBytesText",
@@ -64,18 +66,22 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-       4,   14, // methods
-       5,   52, // properties
+       6,   14, // methods
+       5,   66, // properties
        0,    0, // enums/sets
        0,    0, // constructors
        0,       // flags
        4,       // signalCount
 
  // signals: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,   38,    2, 0x06,    6 /* Public */,
-       3,    2,   39,    2, 0x06,    7 /* Public */,
-       6,    2,   44,    2, 0x06,   10 /* Public */,
-       9,    1,   49,    2, 0x06,   13 /* Public */,
+       1,    0,   50,    2, 0x06,    6 /* Public */,
+       3,    2,   51,    2, 0x06,    7 /* Public */,
+       6,    2,   56,    2, 0x06,   10 /* Public */,
+       9,    1,   61,    2, 0x06,   13 /* Public */,
+
+ // methods: name, argc, parameters, tag, flags, initial metatype offsets
+      11,    0,   64,    2, 0x02,   15 /* Public */,
+      12,    0,   65,    2, 0x02,   16 /* Public */,
 
  // signals: parameters
     QMetaType::Void,
@@ -83,12 +89,16 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
     QMetaType::Void, QMetaType::LongLong, QMetaType::LongLong,    7,    8,
     QMetaType::Void, QMetaType::LongLong,   10,
 
+ // methods: parameters
+    QMetaType::Void,
+    QMetaType::Void,
+
  // properties: name, type, flags, notifyId, revision
-      11, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      12, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      13, QMetaType::QString, 0x00015001, uint(0), 0,
-      14, QMetaType::QString, 0x00015001, uint(0), 0,
+      13, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      14, QMetaType::LongLong, 0x00015001, uint(0), 0,
       15, QMetaType::QString, 0x00015001, uint(0), 0,
+      16, QMetaType::QString, 0x00015001, uint(0), 0,
+      17, QMetaType::QString, 0x00015001, uint(0), 0,
 
        0        // eod
 };
@@ -124,7 +134,11 @@ Q_CONSTINIT const QMetaObject EngineBridge::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<qint64, std::false_type>,
         // method 'dedupFinished'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
-        QtPrivate::TypeAndForceComplete<qint64, std::false_type>
+        QtPrivate::TypeAndForceComplete<qint64, std::false_type>,
+        // method 'scanStart'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'dedupStart'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>
     >,
     nullptr
 } };
@@ -138,6 +152,8 @@ void EngineBridge::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id
         case 1: _t->scanFinished((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<qint64>>(_a[2]))); break;
         case 2: _t->scanProgress((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<qint64>>(_a[2]))); break;
         case 3: _t->dedupFinished((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
+        case 4: _t->scanStart(); break;
+        case 5: _t->dedupStart(); break;
         default: ;
         }
     }
@@ -204,14 +220,14 @@ int EngineBridge::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 4)
+        if (_id < 6)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 4;
+        _id -= 6;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 4)
+        if (_id < 6)
             *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
-        _id -= 4;
+        _id -= 6;
     }
     if (_c == QMetaObject::ReadProperty || _c == QMetaObject::WriteProperty
             || _c == QMetaObject::ResetProperty || _c == QMetaObject::BindableProperty

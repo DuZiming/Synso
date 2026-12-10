@@ -62,6 +62,14 @@ void EngineBridge::freeRailCounts(int64_t* counts) {
     synso_free_i64_array(counts);
 }
 
+void EngineBridge::scanStart() {
+    if (m_handle) synso_scan_start(m_handle);
+}
+
+void EngineBridge::dedupStart() {
+    if (m_handle) synso_dedup_start(m_handle);
+}
+
 QByteArray EngineBridge::capacityTree(const QString& rootPath, int depth) {
     if (!m_handle) return {};
     char* json = synso_capacity_tree(m_handle, rootPath.toUtf8().constData(), depth);

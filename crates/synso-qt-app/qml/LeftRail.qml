@@ -189,5 +189,39 @@ Rectangle {
                 }
             }
         }
+
+        Item { height: 8 }
+
+        // Settings entry
+        Rectangle {
+            width: root.width - 24
+            height: 32
+            radius: 8
+            color: settingsMa.containsMouse ? "#f0f0f0" : "transparent"
+            border.width: 1
+            border.color: settingsMa.containsMouse ? "#d0d0d0" : "transparent"
+
+            Text {
+                anchors {
+                    left: parent.left; leftMargin: 10
+                    verticalCenter: parent.verticalCenter
+                }
+                text: "设置"
+                font.pixelSize: 13; color: "#59626d"
+            }
+            MouseArea {
+                id: settingsMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    var main = root.parent;
+                    while (main && main.currentPage === undefined) main = main.parent;
+                    if (main) {
+                        main.currentPage = main.currentPage === "settings" ? "library" : "settings";
+                    }
+                }
+            }
+        }
     }
 }
