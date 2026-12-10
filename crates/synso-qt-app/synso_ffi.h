@@ -73,6 +73,11 @@ void synso_set_callback(SynsoEngineHandle* handle, SynsoEventCallback cb);
 char* synso_capacity_tree(SynsoEngineHandle* handle,
                             const char* root_path, int32_t depth);
 
+// ── Dedup groups ──
+
+char* synso_dedup_groups(SynsoEngineHandle* handle,
+                           int32_t offset, int32_t limit);
+
 // ── Scan / dedup control ──
 
 void synso_scan_start(SynsoEngineHandle* handle);

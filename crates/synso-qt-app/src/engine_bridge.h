@@ -23,6 +23,9 @@ public:
 
     void open(const QString& dbPath);
 
+    // Expose raw handle for DedupModel etc. (calls C API directly)
+    SynsoEngineHandle* handle() const { return m_handle; }
+
     // C API wrappers (called from FileModel etc.)
     SynsoBrowseResult browse(const QByteArray& scopeJson, int sortKey,
                               bool sortDesc, int offset, int limit);
@@ -54,5 +57,6 @@ private:
     static void onRustEvent(int32_t type, const char* payload);
 
     SynsoEngineHandle* m_handle = nullptr;
+    friend class DedupModel;
     SynsoLibraryStatsC m_stats = {};
 };

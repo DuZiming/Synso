@@ -403,6 +403,57 @@ fn size_node_to_json(node: &synso_core::SizeNode) -> String {
     s
 }
 
+// ── Dedup groups (for the dedup view) ──
+
+#[no_mangle]
+pub extern "C" fn synso_dedup_groups(
+    handle: *mut EngineHandle,
+    offset: i32,
+    limit: i32,
+) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let handle = unsafe { &*handle };
+    let page = handle.engine.dedup_groups(offset.max(0) as u32, limit.max(1).max(100) as u32);
+
+    // Serialize as JSON: {"total": N, "groups": [...]}
+    let mut s = String::from("{\"total\":");
+    s.push_str(&page.total_alive.to_string());
+    s.push_str(",\"groups\":[");
+
+    for (gi, group) in page.groups.iter().enumerate() {
+        if gi > 0 {
+            s.push(',');
+        }
+        s.push_str(&format!(
+            "{{\"hash\":{},\"size\":{},\"members\":[",
+            group.hash, group.size
+        ));
+        for (mi, hit) in group.members.iter().enumerate() {
+            if mi > 0 {
+                s.push(',');
+            }
+            let dir = hit.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            s.push_str(&format!(
+                "{{\"id\":{},\"name\":\"{}\",\"path\":\"{}\",\"size\":{},\"mtime\":{}}}",
+                hit.id,
+                hit.name.replace('\\', "\\\\").replace('"', "\\\""),
+                dir.replace('\\', "\\\\").replace('"', "\\\""),
+                hit.size,
+                hit.mtime
+            ));
+        }
+        s.push_str("]}");
+    }
+    s.push_str("]}");
+
+    match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 // ── Scan / dedup control ──
 
 #[no_mangle]

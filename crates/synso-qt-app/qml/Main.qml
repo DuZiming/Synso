@@ -7,7 +7,7 @@ ApplicationWindow {
     width: 1100
     height: 720
     visible: true
-    property string currentPage: "library"  // "library" | "capacity"
+    property string currentPage: "library"  // "library" | "capacity" | "dedup"
     title: "Synso — " + (fileModel.totalCount || 0) + " files"
 
     // ── 光域背景 ──
@@ -55,7 +55,7 @@ ApplicationWindow {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: root.currentPage === "library" ? 0 : 1
+                currentIndex: root.currentPage === "library" ? 0 : root.currentPage === "capacity" ? 1 : 2
 
                 // Library view (file list + detail)
                 RowLayout {
@@ -79,6 +79,12 @@ ApplicationWindow {
 
                 // Capacity map view
                 CapacityMap {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                }
+
+                // Dedup view
+                DedupView {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                 }

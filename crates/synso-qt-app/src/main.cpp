@@ -7,6 +7,7 @@
 
 #include "engine_bridge.h"
 #include "filemodel.h"
+#include "dedupmodel.h"
 
 int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
@@ -25,10 +26,12 @@ int main(int argc, char* argv[]) {
     qDebug() << "Database path:" << dbPath;
 
     FileModel fileModel;
+    DedupModel dedupModel;
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("bridge", &bridge);
     engine.rootContext()->setContextProperty("fileModel", &fileModel);
+    engine.rootContext()->setContextProperty("dedupModel", &dedupModel);
     engine.rootContext()->setContextProperty("dbPath", dbPath);
 
     QObject::connect(
