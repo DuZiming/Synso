@@ -1,0 +1,322 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+// QuickWindow: the double-Ctrl launcher window (wave-1 Task 9),
+// Qt-native replacement of the Tauri quick window. Created once at
+// startup and kept hidden — showing is a pure show()/raise() (zero
+// WebView, zero IPC). Behavior parity with the Tauri version:
+// 30ms-debounced search (its own FileModel in search mode), modifier
+// chips from the engine's own parse, ↑↓ moves the selection, Enter
+// opens with the default app, Ctrl+Enter reveals in Explorer, Esc or
+// focus loss hides, re-show keeps the query and selects it, an empty
+// query lists the most recent entries.
+
+Window {
+    id: quickWin
+    width: 680
+    height: 460
+    visible: false
+    flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint
+    color: "transparent"
+    title: "Synso Quick Search"
+
+    property int selectedIndex: -1
+    property var parsed: null
+    property var menu: null
+
+    function summon() {
+        if (quickWin.visible) return;  // a double while open must not re-show
+        quickWin.show();
+        quickWin.raise();
+        quickWin.requestActivate();
+        selectedIndex = -1;
+        menu = null;
+        // Empty query = the recent-entries list; refresh it (the model's
+        // initial reload races the engine's open).
+        if (!quickModel.searchMode) quickModel.reload();
+        searchInput.forceActiveFocus();
+        searchInput.selectAll();
+    }
+
+    function dismiss() {
+        quickWin.visible = false;
+        menu = null;
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            // Top edge at 18% of the screen, horizontally centered
+            // (Everything-style, matching the Tauri window).
+            quickWin.x = Math.round((Screen.width - quickWin.width) / 2);
+            quickWin.y = Math.round(Screen.height * 0.18);
+        }
+    }
+    onActiveChanged: {
+        if (!active && visible) dismiss();  // hide on focus loss
+    }
+
+    Connections {
+        target: bridge
+        function onQuickInvoke() { summon(); }
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: 1
+        radius: 12
+        color: Qt.rgba(0.99, 0.99, 1.0, 0.98)
+        border.color: "#d8dce4"
+        border.width: 1
+        clip: true
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+
+            // ── Search input ──
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 48
+                color: "transparent"
+
+                TextField {
+                    id: searchInput
+                    anchors.fill: parent
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    font.pixelSize: 16
+                    placeholderText: "搜索文件名…(支持 ext: 类型、size:>100mb、path: 前缀)"
+                    background: null
+                    selectByMouse: true
+                    onTextChanged: {
+                        // Debounce lives in quickModel.setQuery (200ms in
+                        // FileModel; the engine path itself is µs-scale).
+                        quickModel.query = text;
+                        selectedIndex = -1;
+                    }
+                    onAccepted: activate((event.modifiers & Qt.ControlModifier) !== 0)
+
+                    // IME composition (Chinese input): Enter/arrows belong
+                    // to the composer until it ends — the Tauri window's
+                    // isComposing guard. QML exposes it via the input
+                    // method's preedit; Keys only fire post-commit, so
+                    // plain Keys handling is already composition-safe.
+                    Keys.onDownPressed: move(1)
+                    Keys.onUpPressed: move(-1)
+                    Keys.onEscapePressed: dismiss()
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: "#eceef2" }
+
+            // ── Modifier chips ──
+            Row {
+                Layout.fillWidth: true
+                Layout.leftMargin: 14
+                Layout.topMargin: 6
+                spacing: 6
+                visible: chipsRepeater.count > 0
+
+                Repeater {
+                    id: chipsRepeater
+                    model: {
+                        var out = [];
+                        if (quickWin.parsed) {
+                            var p = quickWin.parsed;
+                            if (p.ext) out.push("ext:" + p.ext);
+                            if (p.min_size) out.push("size:>" + fmtBytes(p.min_size - 1));
+                            if (p.max_size) out.push("size:<" + fmtBytes(p.max_size + 1));
+                            if (p.path_prefix) out.push("path:" + p.path_prefix);
+                        }
+                        return out;
+                    }
+                    Rectangle {
+                        width: chipText.implicitWidth + 18
+                        height: 20
+                        radius: 10
+                        color: "#f0f5f3"
+                        border.color: "#cfe3dc"
+                        Text {
+                            id: chipText
+                            anchors.centerIn: parent
+                            text: modelData
+                            font.pixelSize: 10; color: "#2e8a76"
+                            font.family: "Consolas"
+                        }
+                    }
+                }
+            }
+
+            // ── Results ──
+            ListView {
+                id: resultList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: quickModel
+                boundsBehavior: Flickable.StopAtBounds
+                spacing: 1
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                delegate: Rectangle {
+                    width: resultList.width
+                    height: 44
+                    color: index === quickWin.selectedIndex
+                           ? "#e8f5f0"
+                           : (rowMa.containsMouse ? "#f4f6f8" : "transparent")
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 14
+                        spacing: 10
+
+                        Text {
+                            text: name || ""
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            text: path || ""
+                            font.pixelSize: 9; color: "#8b95a0"
+                            elide: Text.ElideMiddle
+                            Layout.maximumWidth: 260
+                        }
+                        Text {
+                            text: mtimeText || ""
+                            font.pixelSize: 9; color: "#8b95a0"
+                            Layout.preferredWidth: 80
+                        }
+                    }
+
+                    MouseArea {
+                        id: rowMa
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPositionChanged: quickWin.selectedIndex = index
+                        onClicked: function(mouse) {
+                            if (mouse.button === Qt.RightButton) {
+                                // Right-click selects first, then opens the
+                                // menu clamped inside the window.
+                                quickWin.selectedIndex = index;
+                                ctxMenu.hitIndex = index;
+                                quickWin.menu = {
+                                    x: Math.max(0, Math.min(mouse.x + 8, quickWin.width - 190)),
+                                    y: Math.max(0, Math.min(mouse.y + 44, quickWin.height - 130))
+                                };
+                            } else {
+                                quickWin.selectedIndex = index;
+                                activate(false);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── Footer ──
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 26
+                color: "#fafbfd"
+
+                Text {
+                    anchors.fill: parent
+                    anchors.leftMargin: 14
+                    verticalAlignment: Text.AlignVCenter
+                    text: quickModel.searchMode
+                          ? quickModel.totalCount + " 项 · ↑↓ 选择 · Enter 打开 · Ctrl+Enter 定位 · Esc 隐藏"
+                          : "最近文件 · ↑↓ 选择 · Enter 打开 · Ctrl+Enter 定位 · Esc 隐藏"
+                    font.pixelSize: 9; color: "#8b95a0"
+                }
+            }
+        }
+
+        // ── Context menu ──
+        Popup {
+            id: ctxMenu
+            property int hitIndex: -1
+            x: quickWin.menu ? quickWin.menu.x : 0
+            y: quickWin.menu ? quickWin.menu.y : 0
+            visible: quickWin.menu !== null
+            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+            padding: 4
+            background: Rectangle {
+                radius: 8
+                color: "#ffffff"
+                border.color: "#d8dce4"
+            }
+
+            Column {
+                Button {
+                    flat: true
+                    text: "打开"
+                    onClicked: { menuAction("open"); }
+                }
+                Button {
+                    flat: true
+                    text: "打开文件位置"
+                    onClicked: { menuAction("reveal"); }
+                }
+                Button {
+                    flat: true
+                    text: "复制路径"
+                    onClicked: { menuAction("copy"); }
+                }
+            }
+
+            function menuAction(action) {
+                var idx = ctxMenu.hitIndex;
+                quickWin.menu = null;
+                if (idx < 0) return;
+                var id = quickModel.detailData(idx, "fileId");
+                if (!id) return;
+                if (action === "open") { bridge.quickOpen(id); quickWin.dismiss(); }
+                else if (action === "reveal") { bridge.quickReveal(id); quickWin.dismiss(); }
+                else { bridge.quickCopyPath(id); }
+            }
+        }
+    }
+
+    // Pending parse refresh (30ms-debounced with the model's own search
+    // debounce, close enough for chips whose data arrives with results).
+    Timer {
+        id: parseTimer
+        interval: 250
+        running: visible && quickModel.searchMode
+        repeat: true
+        onTriggered: {
+            try {
+                quickWin.parsed = JSON.parse(bridge.parsePreview(quickModel.query));
+            } catch (e) {
+                quickWin.parsed = null;
+            }
+        }
+    }
+
+    function move(delta) {
+        if (quickModel.totalCount === 0) { selectedIndex = -1; return; }
+        selectedIndex = Math.max(0, Math.min(quickModel.totalCount - 1, selectedIndex + delta));
+        resultList.positionViewAtIndex(selectedIndex, ListView.Contain);
+        resultList.currentIndex = selectedIndex;
+    }
+
+    function activate(reveal) {
+        if (selectedIndex < 0) return;
+        var id = quickModel.detailData(selectedIndex, "fileId");
+        if (!id) return;
+        if (reveal) bridge.quickReveal(id);
+        else bridge.quickOpen(id);
+        dismiss();
+    }
+
+    function fmtBytes(b) {
+        var s = b || 0;
+        if (s < 1048576) return (s/1024).toFixed(1) + " KB";
+        if (s < 1073741824) return (s/1048576).toFixed(1) + " MB";
+        return (s/1073741824).toFixed(1) + " GB";
+    }
+}

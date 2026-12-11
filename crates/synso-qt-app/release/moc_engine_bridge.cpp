@@ -50,6 +50,7 @@ static constexpr auto qt_meta_stringdata_ZN12EngineBridgeE = QtMocHelpers::strin
     "dedupFinished",
     "groups",
     "filesChanged",
+    "quickInvoke",
     "scanStart",
     "dedupStart",
     "deleteToTrash",
@@ -62,6 +63,12 @@ static constexpr auto qt_meta_stringdata_ZN12EngineBridgeE = QtMocHelpers::strin
     "applyScanOptions",
     "volumesNl",
     "exclusionsNl",
+    "parsePreview",
+    "query",
+    "quickOpen",
+    "id",
+    "quickReveal",
+    "quickCopyPath",
     "totalFiles",
     "totalDirs",
     "totalBytesText",
@@ -81,28 +88,33 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-      12,   14, // methods
-       8,  116, // properties
+      17,   14, // methods
+       8,  159, // properties
        0,    0, // enums/sets
        0,    0, // constructors
        0,       // flags
-       5,       // signalCount
+       6,       // signalCount
 
  // signals: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,   86,    2, 0x06,    9 /* Public */,
-       3,    2,   87,    2, 0x06,   10 /* Public */,
-       6,    2,   92,    2, 0x06,   13 /* Public */,
-       9,    1,   97,    2, 0x06,   16 /* Public */,
-      11,    0,  100,    2, 0x06,   18 /* Public */,
+       1,    0,  116,    2, 0x06,    9 /* Public */,
+       3,    2,  117,    2, 0x06,   10 /* Public */,
+       6,    2,  122,    2, 0x06,   13 /* Public */,
+       9,    1,  127,    2, 0x06,   16 /* Public */,
+      11,    0,  130,    2, 0x06,   18 /* Public */,
+      12,    0,  131,    2, 0x06,   19 /* Public */,
 
  // methods: name, argc, parameters, tag, flags, initial metatype offsets
-      12,    0,  101,    2, 0x02,   19 /* Public */,
-      13,    0,  102,    2, 0x02,   20 /* Public */,
-      14,    1,  103,    2, 0x02,   21 /* Public */,
-      17,    0,  106,    2, 0x02,   23 /* Public */,
-      18,    0,  107,    2, 0x02,   24 /* Public */,
-      19,    1,  108,    2, 0x02,   25 /* Public */,
-      21,    2,  111,    2, 0x02,   27 /* Public */,
+      13,    0,  132,    2, 0x02,   20 /* Public */,
+      14,    0,  133,    2, 0x02,   21 /* Public */,
+      15,    1,  134,    2, 0x02,   22 /* Public */,
+      18,    0,  137,    2, 0x02,   24 /* Public */,
+      19,    0,  138,    2, 0x02,   25 /* Public */,
+      20,    1,  139,    2, 0x02,   26 /* Public */,
+      22,    2,  142,    2, 0x02,   28 /* Public */,
+      25,    1,  147,    2, 0x02,   31 /* Public */,
+      27,    1,  150,    2, 0x02,   33 /* Public */,
+      29,    1,  153,    2, 0x02,   35 /* Public */,
+      30,    1,  156,    2, 0x02,   37 /* Public */,
 
  // signals: parameters
     QMetaType::Void,
@@ -110,25 +122,30 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
     QMetaType::Void, QMetaType::LongLong, QMetaType::LongLong,    7,    8,
     QMetaType::Void, QMetaType::LongLong,   10,
     QMetaType::Void,
+    QMetaType::Void,
 
  // methods: parameters
     QMetaType::Void,
     QMetaType::Void,
-    QMetaType::Int, 0x80000000 | 15,   16,
+    QMetaType::Int, 0x80000000 | 16,   17,
     QMetaType::QString,
     QMetaType::QString,
-    QMetaType::Int, QMetaType::QString,   20,
-    QMetaType::Int, QMetaType::QString, QMetaType::QString,   22,   23,
+    QMetaType::Int, QMetaType::QString,   21,
+    QMetaType::Int, QMetaType::QString, QMetaType::QString,   23,   24,
+    QMetaType::QString, QMetaType::QString,   26,
+    QMetaType::Void, QMetaType::LongLong,   28,
+    QMetaType::Void, QMetaType::LongLong,   28,
+    QMetaType::Void, QMetaType::LongLong,   28,
 
  // properties: name, type, flags, notifyId, revision
-      24, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      25, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      26, QMetaType::QString, 0x00015001, uint(0), 0,
-      27, QMetaType::QString, 0x00015001, uint(0), 0,
-      28, QMetaType::QString, 0x00015001, uint(0), 0,
-      29, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      30, QMetaType::LongLong, 0x00015001, uint(0), 0,
       31, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      32, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      33, QMetaType::QString, 0x00015001, uint(0), 0,
+      34, QMetaType::QString, 0x00015001, uint(0), 0,
+      35, QMetaType::QString, 0x00015001, uint(0), 0,
+      36, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      37, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      38, QMetaType::LongLong, 0x00015001, uint(0), 0,
 
        0        // eod
 };
@@ -173,6 +190,8 @@ Q_CONSTINIT const QMetaObject EngineBridge::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<qint64, std::false_type>,
         // method 'filesChanged'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'quickInvoke'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'scanStart'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'dedupStart'
@@ -190,7 +209,19 @@ Q_CONSTINIT const QMetaObject EngineBridge::staticMetaObject = { {
         // method 'applyScanOptions'
         QtPrivate::TypeAndForceComplete<int, std::false_type>,
         QtPrivate::TypeAndForceComplete<const QString &, std::false_type>,
-        QtPrivate::TypeAndForceComplete<const QString &, std::false_type>
+        QtPrivate::TypeAndForceComplete<const QString &, std::false_type>,
+        // method 'parsePreview'
+        QtPrivate::TypeAndForceComplete<QString, std::false_type>,
+        QtPrivate::TypeAndForceComplete<const QString &, std::false_type>,
+        // method 'quickOpen'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        QtPrivate::TypeAndForceComplete<qint64, std::false_type>,
+        // method 'quickReveal'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        QtPrivate::TypeAndForceComplete<qint64, std::false_type>,
+        // method 'quickCopyPath'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        QtPrivate::TypeAndForceComplete<qint64, std::false_type>
     >,
     nullptr
 } };
@@ -205,25 +236,31 @@ void EngineBridge::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id
         case 2: _t->scanProgress((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<qint64>>(_a[2]))); break;
         case 3: _t->dedupFinished((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
         case 4: _t->filesChanged(); break;
-        case 5: _t->scanStart(); break;
-        case 6: _t->dedupStart(); break;
-        case 7: { int _r = _t->deleteToTrash((*reinterpret_cast< std::add_pointer_t<QList<qint64>>>(_a[1])));
+        case 5: _t->quickInvoke(); break;
+        case 6: _t->scanStart(); break;
+        case 7: _t->dedupStart(); break;
+        case 8: { int _r = _t->deleteToTrash((*reinterpret_cast< std::add_pointer_t<QList<qint64>>>(_a[1])));
             if (_a[0]) *reinterpret_cast< int*>(_a[0]) = std::move(_r); }  break;
-        case 8: { QString _r = _t->volumeListJson();
+        case 9: { QString _r = _t->volumeListJson();
             if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
-        case 9: { QString _r = _t->settingsGetJson();
+        case 10: { QString _r = _t->settingsGetJson();
             if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
-        case 10: { int _r = _t->settingsSetJson((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
+        case 11: { int _r = _t->settingsSetJson((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
             if (_a[0]) *reinterpret_cast< int*>(_a[0]) = std::move(_r); }  break;
-        case 11: { int _r = _t->applyScanOptions((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])));
+        case 12: { int _r = _t->applyScanOptions((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])));
             if (_a[0]) *reinterpret_cast< int*>(_a[0]) = std::move(_r); }  break;
+        case 13: { QString _r = _t->parsePreview((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
+            if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
+        case 14: _t->quickOpen((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
+        case 15: _t->quickReveal((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
+        case 16: _t->quickCopyPath((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
         default: ;
         }
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
         switch (_id) {
         default: *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType(); break;
-        case 7:
+        case 8:
             switch (*reinterpret_cast<int*>(_a[1])) {
             default: *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType(); break;
             case 0:
@@ -269,6 +306,13 @@ void EngineBridge::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id
                 return;
             }
         }
+        {
+            using _q_method_type = void (EngineBridge::*)();
+            if (_q_method_type _q_method = &EngineBridge::quickInvoke; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 5;
+                return;
+            }
+        }
     }
     if (_c == QMetaObject::ReadProperty) {
         void *_v = _a[0];
@@ -305,14 +349,14 @@ int EngineBridge::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 12)
+        if (_id < 17)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 12;
+        _id -= 17;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 12)
+        if (_id < 17)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 12;
+        _id -= 17;
     }
     if (_c == QMetaObject::ReadProperty || _c == QMetaObject::WriteProperty
             || _c == QMetaObject::ResetProperty || _c == QMetaObject::BindableProperty
@@ -354,5 +398,11 @@ void EngineBridge::dedupFinished(qint64 _t1)
 void EngineBridge::filesChanged()
 {
     QMetaObject::activate(this, &staticMetaObject, 4, nullptr);
+}
+
+// SIGNAL 5
+void EngineBridge::quickInvoke()
+{
+    QMetaObject::activate(this, &staticMetaObject, 5, nullptr);
 }
 QT_WARNING_POP

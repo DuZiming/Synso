@@ -76,6 +76,15 @@ public:
     Q_INVOKABLE int settingsSetJson(const QString& json);
     Q_INVOKABLE int applyScanOptions(const QString& volumesNl, const QString& exclusionsNl);
 
+    // Quick-search window support: the engine's query parse as JSON
+    // (modifier chips), and open/reveal/copy keyed by file id (absolute
+    // paths resolved engine-side). Openers no-op silently when the id
+    // is dead or unresolvable.
+    Q_INVOKABLE QString parsePreview(const QString& query);
+    Q_INVOKABLE void quickOpen(qint64 id);
+    Q_INVOKABLE void quickReveal(qint64 id);
+    Q_INVOKABLE void quickCopyPath(qint64 id);
+
     void refreshStats();
 
 signals:
@@ -84,6 +93,8 @@ signals:
     void scanProgress(qint64 done, qint64 total);
     void dedupFinished(qint64 groups);
     void filesChanged();
+    /// Double-Ctrl summon (event 6) — the quick window shows on it.
+    void quickInvoke();
 
 private:
     static void onRustEvent(int32_t type, const char* payload);

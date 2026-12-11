@@ -178,6 +178,7 @@ QVariant FileModel::detailData(int row, const QString& role) {
 
     if (role == "name") return cr.name;
     if (role == "path") return cr.dirPath + "/" + cr.name;
+    if (role == "fileId") return cr.id;
     if (role == "sizeText") {
         double s = static_cast<double>(cr.size);
         if (s < 1024) return QString("%1 B").arg(cr.size);

@@ -11,5 +11,10 @@ synso-core = { path = "../synso-core", features = ["serde"] }
 libc = "0.2"
 serde_json = "1"
 
+[target.'cfg(windows)'.dependencies]
+# Windows-only: double-Ctrl summon keyboard hook (rdev's macOS event
+# tap crashes on first keypress — see doublectrl.rs).
+rdev = "0.5"
+
 [dev-dependencies]
 tempfile = "3"

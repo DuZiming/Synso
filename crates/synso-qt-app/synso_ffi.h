@@ -122,6 +122,17 @@ char* synso_volume_list(SynsoEngineHandle* handle);
 void synso_free_string(char* s);
 void synso_free_i64_array(int64_t* p);
 
+// ── Quick-search helpers (double-Ctrl window) ──
+// Event type 6 = quick-invoke (payload "{}"): fired by the double-Ctrl
+// hook through the callback set by synso_set_callback. parse_preview:
+// the engine's parse for modifier chips ({"ext","min_size","max_size",
+// "path_prefix"}, absent fields omitted). file_abs_path: absolute disk
+// path of an id, null when dead/unresolvable. Both free with
+// synso_free_string.
+
+char* synso_parse_preview(SynsoEngineHandle* handle, const char* query);
+char* synso_file_abs_path(SynsoEngineHandle* handle, int64_t id);
+
 #ifdef __cplusplus
 }
 #endif

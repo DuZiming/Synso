@@ -4,6 +4,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QDateTime>
+#include <QDesktopServices>
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QProcess>
+#include <QFileInfo>
+#include <QUrl>
 #include <QDebug>
 
 static EngineBridge* s_instance = nullptr;
@@ -130,6 +136,52 @@ int EngineBridge::applyScanOptions(const QString& volumesNl, const QString& excl
                                   exclusionsNl.toUtf8().constData());
 }
 
+// ── Quick-search window support ──
+
+QString EngineBridge::parsePreview(const QString& query) {
+    if (!m_handle) return QStringLiteral("{}");
+    char* json = synso_parse_preview(m_handle, query.toUtf8().constData());
+    if (!json) return QStringLiteral("{}");
+    QString result = QString::fromUtf8(json);
+    synso_free_string(json);
+    return result;
+}
+
+static QString fileAbsPathOf(SynsoEngineHandle* handle, qint64 id) {
+    char* p = synso_file_abs_path(handle, id);
+    if (!p) return QString();
+    QString result = QString::fromUtf8(p);
+    synso_free_string(p);
+    return result;
+}
+
+void EngineBridge::quickOpen(qint64 id) {
+    if (!m_handle) return;
+    const QString abs = fileAbsPathOf(m_handle, id);
+    if (abs.isEmpty()) return;
+    QDesktopServices::openUrl(QUrl::fromLocalFile(abs));
+}
+
+void EngineBridge::quickReveal(qint64 id) {
+    if (!m_handle) return;
+    const QString abs = fileAbsPathOf(m_handle, id);
+    if (abs.isEmpty()) return;
+#ifdef Q_OS_WIN
+    // Explorer's /select needs the file (not dir) spelling, comma-joined.
+    QProcess::startDetached("explorer",
+                            {QString("/select,"), abs});
+#else
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(abs).absolutePath()));
+#endif
+}
+
+void EngineBridge::quickCopyPath(qint64 id) {
+    if (!m_handle) return;
+    const QString abs = fileAbsPathOf(m_handle, id);
+    if (abs.isEmpty()) return;
+    QGuiApplication::clipboard()->setText(abs);
+}
+
 // ── Rust → Qt event bridge ──
 
 void EngineBridge::onRustEvent(int32_t type, const char* payload) {
@@ -163,6 +215,9 @@ void EngineBridge::onRustEvent(int32_t type, const char* payload) {
             break;
         case 5: // dedup-finished
             emit obj->dedupFinished(json["groups"].toInteger());
+            break;
+        case 6: // quick-invoke (double-Ctrl summon)
+            emit obj->quickInvoke();
             break;
         default:
             break;

@@ -86,7 +86,10 @@ pub extern "C" fn synso_engine_open(db_path: *const c_char) -> *mut EngineHandle
         return std::ptr::null_mut();
     }
     match Engine::open(&path_str, EngineOptions::default()) {
-        Ok(engine) => Box::into_raw(Box::new(EngineHandle { engine })),
+        Ok(engine) => {
+            doublectrl::spawn_once();
+            Box::into_raw(Box::new(EngineHandle { engine }))
+        }
         Err(e) => {
             eprintln!("synso-ffi: engine open failed: {e}");
             std::ptr::null_mut()
@@ -334,13 +337,29 @@ pub extern "C" fn synso_library_stats(handle: *mut EngineHandle) -> SynsoLibrary
 
 pub type SynsoEventCallback = extern "C" fn(event_type: i32, payload_json: *const c_char);
 
+/// Process-wide callback store: the engine-event forwarder AND the
+/// double-Ctrl fire thread both read it (wave-1 Task 9). Set by
+/// `synso_set_callback`; a null/unset store silently drops events.
+static EVENT_CALLBACK: std::sync::RwLock<Option<SynsoEventCallback>> =
+    std::sync::RwLock::new(None);
+
+/// Fires one callback event from any thread (no-op when unset).
+pub(crate) fn fire_event(type_id: i32, payload: &str) {
+    let guard = EVENT_CALLBACK.read().unwrap();
+    if let Some(cb) = *guard {
+        if let Ok(c_payload) = CString::new(payload) {
+            cb(type_id, c_payload.as_ptr());
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn synso_set_callback(handle: *mut EngineHandle, cb: SynsoEventCallback) {
     if handle.is_null() {
         return;
     }
-    let handle = unsafe { &*handle };
-    let rx = handle.engine.subscribe();
+    *EVENT_CALLBACK.write().unwrap() = Some(cb);
+    let rx = unsafe { &*handle }.engine.subscribe();
     std::thread::Builder::new()
         .name("synso-ffi-event-forwarder".into())
         .spawn(move || {
@@ -369,9 +388,7 @@ pub extern "C" fn synso_set_callback(handle: *mut EngineHandle, cb: SynsoEventCa
                         format!("{{\"groups\":{groups}}}"),
                     ),
                 };
-                if let Ok(c_payload) = CString::new(payload) {
-                    cb(type_id, c_payload.as_ptr());
-                }
+                fire_event(type_id, &payload);
             }
         })
         .ok();
@@ -675,6 +692,71 @@ pub extern "C" fn synso_volume_list(handle: *mut EngineHandle) -> *mut c_char {
     }
     s.push(']');
     match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+mod doublectrl;
+
+// ── Quick-search helpers (wave-1 Task 9) ──
+
+/// The engine's own parse of a query, for the quick window's modifier
+/// chips: `{"ext":...,"min_size":...,"max_size":...,"path_prefix":...}`
+/// with absent fields omitted. Free with `synso_free_string`.
+#[no_mangle]
+pub extern "C" fn synso_parse_preview(handle: *mut EngineHandle, query: *const c_char) -> *mut c_char {
+    if handle.is_null() || query.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(q) = unsafe { CStr::from_ptr(query) }.to_str() else {
+        return std::ptr::null_mut();
+    };
+    let parsed = synso_core::parse_query(q);
+    let mut s = String::from("{");
+    let mut first = true;
+    let mut field = |s: &mut String, first: &mut bool, name: &str, val: String| {
+        if !*first {
+            s.push(',');
+        }
+        *first = false;
+        s.push_str(&format!("\"{name}\":{val}"));
+    };
+    if let Some(ext) = &parsed.ext {
+        field(&mut s, &mut first, "ext", format!("\"{}\"", escape_json(ext)));
+    }
+    if let Some(min) = parsed.min_size {
+        field(&mut s, &mut first, "min_size", min.to_string());
+    }
+    if let Some(max) = parsed.max_size {
+        field(&mut s, &mut first, "max_size", max.to_string());
+    }
+    if let Some(path) = &parsed.path_prefix {
+        field(&mut s, &mut first, "path_prefix", format!("\"{}\"", escape_json(path)));
+    }
+    s.push('}');
+    match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// The absolute disk path of a file id (for open/reveal/copy), or null
+/// when the id is dead or no scan root resolves it. Free with
+/// `synso_free_string`.
+#[no_mangle]
+pub extern "C" fn synso_file_abs_path(handle: *mut EngineHandle, id: i64) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let engine = &unsafe { &*handle }.engine;
+    let Some(hit) = engine.hit_by_id(id) else {
+        return std::ptr::null_mut();
+    };
+    let Some(abs) = engine.resolve_absolute(&hit.path) else {
+        return std::ptr::null_mut();
+    };
+    match CString::new(abs.to_string_lossy().into_owned()) {
         Ok(c) => c.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }

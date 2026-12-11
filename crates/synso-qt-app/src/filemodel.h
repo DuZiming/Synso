@@ -55,6 +55,9 @@ public:
 
     // Detail data for the right panel (current selection)
     Q_INVOKABLE QVariant detailData(int row, const QString& role);
+    // Public reload: the quick window refreshes its recent-entries list
+    // on each summon (its initial 200ms reload races the engine open).
+    Q_INVOKABLE void reload();
 
 signals:
     void totalCountChanged();
@@ -67,7 +70,6 @@ signals:
     void searchSortDescChanged();
 
 private:
-    void reload();
     void ensureCached(int row) const;
     void fetchPage(int offset, int limit) const;
 

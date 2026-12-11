@@ -109,4 +109,9 @@ ApplicationWindow {
             Layout.preferredHeight: 30
         }
     }
+
+    // 双击 Ctrl 快捷搜索窗(预创建隐藏;唤出=纯 show)
+    QuickWindow {
+        id: quickWindow
+    }
 }

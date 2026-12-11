@@ -403,4 +403,41 @@ mod tests {
 
         synso_engine_close(handle);
     }
+
+    // ---- Task 9: quick-search helpers ----
+
+    #[test]
+    fn test_parse_preview_and_file_abs_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("quick.db");
+        let root = tmp.path().join("fixture");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("note.txt"), b"n").unwrap();
+
+        let handle = open_handle_with_root(&db_path, &root);
+        unsafe { &*handle }.engine.start_full_scan();
+        wait_files(handle, 1);
+
+        // parse_preview: ext + size bounds spelled back.
+        let q = CString::new("ext:txt size:>100 report").unwrap();
+        let v: serde_json::Value =
+            serde_json::from_str(&take_json(synso_parse_preview(handle, q.as_ptr()))).unwrap();
+        assert_eq!(v["ext"], "txt");
+        assert!(v["min_size"].as_u64().unwrap() >= 100);
+        assert!(v.get("path_prefix").is_none());
+        let q2 = CString::new("plain").unwrap();
+        let v2: serde_json::Value =
+            serde_json::from_str(&take_json(synso_parse_preview(handle, q2.as_ptr()))).unwrap();
+        assert_eq!(v2.as_object().unwrap().len(), 0, "no modifiers -> empty object");
+
+        // file_abs_path: live id resolves onto the fixture; dead id -> null.
+        let id = unsafe { &*handle }.engine.search("note", 0, 1).hits[0].id;
+        let path = synso_file_abs_path(handle, id);
+        assert!(!path.is_null());
+        let abs = take_json(path);
+        assert!(std::path::Path::new(&abs).is_file(), "resolved path exists: {abs}");
+        assert!(synso_file_abs_path(handle, 424_242).is_null());
+
+        synso_engine_close(handle);
+    }
 }

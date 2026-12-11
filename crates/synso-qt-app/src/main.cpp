@@ -13,6 +13,18 @@ int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("Synso");
 
+    // Debug aid: SYNSO_DEBUG_LOG=<path> redirects stderr (QML warnings,
+    // qDebug) to a file — GUI-subsystem builds send Qt messages to
+    // OutputDebugString by default, invisible without a debugger.
+    if (auto logPath = qEnvironmentVariable("SYNSO_DEBUG_LOG"); !logPath.isEmpty()) {
+        if (freopen(logPath.toUtf8().constData(), "w", stderr)) {
+            qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& msg) {
+                fprintf(stderr, "%s\n", msg.toUtf8().constData());
+                fflush(stderr);
+            });
+        }
+    }
+
     QQuickStyle::setStyle("Basic");
 
     EngineBridge bridge;
@@ -27,11 +39,15 @@ int main(int argc, char* argv[]) {
 
     FileModel fileModel;
     DedupModel dedupModel;
+    // The quick window's own search-only model instance (created once,
+    // kept alive for the process — showing is a pure show()).
+    FileModel quickModel;
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("bridge", &bridge);
     engine.rootContext()->setContextProperty("fileModel", &fileModel);
     engine.rootContext()->setContextProperty("dedupModel", &dedupModel);
+    engine.rootContext()->setContextProperty("quickModel", &quickModel);
     engine.rootContext()->setContextProperty("dbPath", dbPath);
 
     QObject::connect(
