@@ -69,13 +69,60 @@ Rectangle {
 
         Rectangle { height: 1; Layout.fillWidth: true; color: "#e8e8e8" }
 
-        // ── Column headers ──
+        // ── Column headers (click to sort; browse mode) ──
+        // Keys follow the FFI mapping: 0=Name 2=Size 3=Mtime. Clicking
+        // the active column toggles direction; a new column starts
+        // asc for names, desc for size/time (the useful default).
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 28
-            Text { text: "  文件名"; font.pixelSize: 10; color: "#8b95a0"; Layout.fillWidth: true }
-            Text { text: "大小    "; font.pixelSize: 10; color: "#8b95a0"; Layout.preferredWidth: 70 }
-            Text { text: "修改时间    "; font.pixelSize: 10; color: "#8b95a0"; Layout.preferredWidth: 100 }
+            Layout.preferredHeight: 26
+            spacing: 0
+
+            component SortHeader : Item {
+                id: hdr
+                property string label
+                property int key
+                property int labelWidth: -1
+                implicitWidth: labelWidth > 0 ? labelWidth : hdrTxt.implicitWidth + arrowTxt.implicitWidth + 22
+                height: 26
+
+                Text {
+                    id: hdrTxt
+                    anchors.left: parent.left
+                    anchors.leftMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: hdr.label
+                    font.pixelSize: 10
+                    color: fileModel.sortKey === hdr.key ? "#2e8a76" : "#8b95a0"
+                    font.bold: fileModel.sortKey === hdr.key
+                }
+                Text {
+                    id: arrowTxt
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: fileModel.sortKey === hdr.key
+                          ? (fileModel.sortDesc ? "▼" : "▲") : ""
+                    font.pixelSize: 8
+                    color: "#2e8a76"
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (fileModel.sortKey === hdr.key) {
+                            fileModel.sortDesc = !fileModel.sortDesc;
+                        } else {
+                            fileModel.sortKey = hdr.key;
+                            fileModel.sortDesc = (hdr.key !== 0); // Name asc, Size/Mtime desc
+                        }
+                    }
+                }
+            }
+
+            SortHeader { label: "文件名"; key: 0; Layout.fillWidth: true }
+            SortHeader { label: "大小"; key: 2; labelWidth: 78 }
+            SortHeader { label: "修改时间"; key: 3; labelWidth: 104 }
         }
 
         // ── Virtual-scrolling file list ──

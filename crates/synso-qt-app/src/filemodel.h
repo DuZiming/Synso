@@ -14,6 +14,10 @@ class FileModel : public QAbstractListModel {
     Q_PROPERTY(QString scopeJson READ scopeJson WRITE setScopeJson NOTIFY scopeJsonChanged)
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
     Q_PROPERTY(bool searchMode READ searchMode NOTIFY searchModeChanged)
+    // Sort axis for BROWSE mode: 0=Name 1=Path 2=Size 3=Mtime (the FFI's
+    // mapping). Writing either property reloads.
+    Q_PROPERTY(int sortKey READ sortKey WRITE setSortKey NOTIFY sortKeyChanged)
+    Q_PROPERTY(bool sortDesc READ sortDesc WRITE setSortDesc NOTIFY sortDescChanged)
 
 public:
     enum Roles {
@@ -36,6 +40,10 @@ public:
     QString query() const { return m_query; }
     void setQuery(const QString& q);
     bool searchMode() const { return !m_query.trimmed().isEmpty(); }
+    int sortKey() const { return m_sortKey; }
+    void setSortKey(int key);
+    bool sortDesc() const { return m_sortDesc; }
+    void setSortDesc(bool desc);
 
     // Detail data for the right panel (current selection)
     Q_INVOKABLE QVariant detailData(int row, const QString& role);
@@ -45,6 +53,8 @@ signals:
     void scopeJsonChanged();
     void queryChanged();
     void searchModeChanged();
+    void sortKeyChanged();
+    void sortDescChanged();
 
 private:
     void reload();

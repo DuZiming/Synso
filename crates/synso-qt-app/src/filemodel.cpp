@@ -30,6 +30,20 @@ void FileModel::setQuery(const QString& q) {
     QTimer::singleShot(200, this, &FileModel::reload);
 }
 
+void FileModel::setSortKey(int key) {
+    if (m_sortKey == key) return;
+    m_sortKey = key;
+    emit sortKeyChanged();
+    reload();
+}
+
+void FileModel::setSortDesc(bool desc) {
+    if (m_sortDesc == desc) return;
+    m_sortDesc = desc;
+    emit sortDescChanged();
+    reload();
+}
+
 void FileModel::reload() {
     auto* bridge = EngineBridge::instance();
     if (!bridge) return;
