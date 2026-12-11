@@ -72,6 +72,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
 
+use crate::browse::{self, BrowsePage, BrowseScope, BrowseSort, BrowseSortKey};
 use crate::dedup::{self, DedupPage, DedupState, DupeGroup, StoredGroup};
 use crate::dimensions::{ColdReader, FileDetail};
 use crate::hotindex::HotIndex;
@@ -233,6 +234,10 @@ pub struct Engine {
     /// Dedup state machine + worker plumbing (Task 9). Threads and the
     /// auto-start timer own `Arc`s of this, never of the engine.
     dedup: Arc<DedupShared>,
+    /// Sorted slot vectors for the library browser (v1 UI plan 1 ·
+    /// Task 3), keyed by (scope, sort) and invalidated by the hot
+    /// index's epoch. See `browse::BrowseCache`.
+    browse_cache: Arc<browse::BrowseCache>,
     /// In-memory copy of the persisted settings, preheated in [`open`]
     /// and refreshed by [`Engine::set_settings`]. `settings()` serves
     /// this — NEVER the store mutex, which the hot-index load and full
@@ -343,14 +348,16 @@ impl Engine {
             db_path: db_path.to_path_buf(),
             watcher: Mutex::new(None),
             dedup,
+            browse_cache: Arc::new(browse::BrowseCache::new()),
             settings_cache: Mutex::new(initial_settings.clone()),
             tiers: Arc::new(Mutex::new(TierCache::new(initial_settings.memory_policy()))),
             cold: std::sync::Mutex::new(ColdReader::open(db_path)?),
             heat_keepalive: Mutex::new(Some(heat_tx)),
         };
+        let browse_cache = Arc::clone(&engine.browse_cache);
         if let Err(err) = thread::Builder::new()
             .name("synso-hot-load".into())
-            .spawn(move || reload_hot_index(&store, &hot))
+            .spawn(move || reload_hot_index(&store, &hot, &browse_cache))
         {
             log::error!("synso: failed to spawn the hot-index loader: {err}");
         }
@@ -778,6 +785,90 @@ impl Engine {
         self.search_parsed(&parsed, offset, limit)
     }
 
+    /// Sorted, paged library enumeration for the browser home (v1 UI
+    /// plan 1 · Task 3): the whole library or one format bucket, by any
+    /// sort axis, deep-offset safe (an O(1) slice of the cached sorted
+    /// slot vector — see `browse::BrowseCache`). Runs on the HOT index,
+    /// so a running scan never blocks it (the store mutex is not taken;
+    /// the hot read guard is held only for the slice on a cache hit).
+    /// `limit` is clamped to 200. A cold index returns an empty page.
+    pub fn browse(
+        &self,
+        scope: BrowseScope,
+        sort: BrowseSort,
+        offset: u32,
+        limit: u32,
+    ) -> BrowsePage {
+        let limit = limit.min(200);
+        let hot = read_unpoisoned(&self.hot);
+        let sorted = self.browse_cache.get_or_build(&hot, &scope, &sort);
+        browse::page_from(&hot, &sorted, offset, limit)
+    }
+
+    /// Matching-file count for `scope` — the rail badges' fast path: an
+    /// O(n) tally over the hot index, NO sort and NO allocation (a
+    /// full-sorted count was the watcher-storm freeze: five cache-missing
+    /// rebuilds of 1.3M-slot vectors per fs-changed batch).
+    pub fn browse_total(&self, scope: BrowseScope) -> u64 {
+        let hot = read_unpoisoned(&self.hot);
+        browse::total_of(&hot, &scope)
+    }
+
+    /// All five rail badge counts in ONE hot-lock acquisition — the
+    /// batched replacement for five separate `browse_total` invokes
+    /// (each one an IPC message through the WebView2 bridge, which
+    /// accumulates).
+    pub fn rail_counts(&self) -> [u64; 5] {
+        let hot = read_unpoisoned(&self.hot);
+        [
+            browse::total_of(&hot, &BrowseScope::All),
+            browse::total_of(&hot, &BrowseScope::ByType { t: browse::ExtKind::Image }),
+            browse::total_of(&hot, &BrowseScope::ByType { t: browse::ExtKind::Video }),
+            browse::total_of(&hot, &BrowseScope::ByType { t: browse::ExtKind::Audio }),
+            browse::total_of(&hot, &BrowseScope::ByType { t: browse::ExtKind::Doc }),
+        ]
+    }
+
+    /// Pre-builds the sorted vectors for the five default rail views
+    /// (All/Image/Video/Audio/Doc × path-asc, the Canvas default sort)
+    /// on a background thread. Called after the hot index loads — the
+    /// user's first click on any rail item then hits a warm cache instead
+    /// of waiting 1–2s for a 1.34M-slot sort. The read lock is released
+    /// between scopes so watcher writes can interleave.
+    pub fn prewarm_browse(&self) {
+        let hot = Arc::clone(&self.hot);
+        let cache = Arc::clone(&self.browse_cache);
+        let spawned = thread::Builder::new()
+            .name("synso-browse-prewarm".into())
+            .spawn(move || {
+                let sort = BrowseSort { key: BrowseSortKey::Path, desc: false };
+                let scopes = [
+                    BrowseScope::All,
+                    BrowseScope::ByType { t: browse::ExtKind::Image },
+                    BrowseScope::ByType { t: browse::ExtKind::Video },
+                    BrowseScope::ByType { t: browse::ExtKind::Audio },
+                    BrowseScope::ByType { t: browse::ExtKind::Doc },
+                ];
+                for scope in &scopes {
+                    {
+                        let hot_guard = read_unpoisoned(&hot);
+                        let v = cache.get_or_build(&hot_guard, scope, &sort);
+                        log::info!(
+                            "synso: prewarm {:?} → {} slots",
+                            scope,
+                            v.len()
+                        );
+                    }
+                    // Yield between scopes so watcher writes can sneak in.
+                    thread::sleep(Duration::from_millis(50));
+                }
+                log::info!("synso: browse prewarm complete");
+            });
+        if let Err(err) = spawned {
+            log::warn!("synso: browse prewarm thread failed to spawn: {err}");
+        }
+    }
+
     /// [`Engine::search`] over an already-parsed query (see
     /// [`crate::parse_query`]). The parsed dimension filters
     /// (`ext:` / `size:` / `path:`) apply as fast predicates
@@ -1126,6 +1217,93 @@ pub(crate) fn broadcast(subscribers: &Arc<Mutex<Vec<Sender<EngineEvent>>>>, even
 /// Current Unix-epoch seconds (0 if the clock reads pre-epoch); the query
 /// time the search recency window is measured against. `pub(crate)`:
 /// the facade's standalone `search_index` uses the same query clock.
+/// Status-bar aggregate (v1 UI plan 1 · Task 4, spec §9): library shape
+/// plus hashing progress. `hashed_first`/`hashed_full` are LIVE store
+/// counts (files whose columns are set — true whatever wrote them:
+/// dedup runs, scans, or a previous database version), so the numbers
+/// are correct on first run against an existing library. `hash_skipped`
+/// is the CUMULATIVE dedup-run skip tally (locked + placeholder +
+/// recycle + vanished files), persisted in `meta`; `last_scan_at` is
+/// stamped on every successful scan. `files`/`dirs`/`total_bytes` count
+/// non-directory rows / directory rows / their byte sums.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct LibraryStats {
+    pub files: u64,
+    pub dirs: u64,
+    pub total_bytes: u64,
+    pub hashed_first: u64,
+    pub hashed_full: u64,
+    pub hash_skipped: u64,
+    /// Unix-epoch seconds of the last successful full scan; `None` when
+    /// none ever ran against this database.
+    pub last_scan_at: Option<i64>,
+}
+
+/// `meta` keys for the persistent counters behind [`LibraryStats`].
+const META_HASH_SKIP_TOTAL: &str = "hash_skip_total";
+const META_LAST_SCAN_AT: &str = "last_scan_at";
+
+impl Engine {
+    /// The status-bar snapshot (see [`LibraryStats`]). Takes the store
+    /// lock briefly (four aggregate SQL counts — a full-table pass at
+    /// 1.8M files, tens of ms in SQLite); call it from a thread-pool
+    /// command, never sync on the main thread.
+    pub fn library_stats(&self) -> LibraryStats {
+        let store = lock_unpoisoned(&self.store);
+        match store.library_aggregates() {
+            Ok((files, dirs, total_bytes, hashed_first, hashed_full)) => LibraryStats {
+                files,
+                dirs,
+                total_bytes,
+                hashed_first,
+                hashed_full,
+                hash_skipped: meta_u64(&store, META_HASH_SKIP_TOTAL),
+                last_scan_at: meta_i64_opt(&store, META_LAST_SCAN_AT),
+            },
+            Err(err) => {
+                log::error!("synso: library_stats aggregate failed: {err}");
+                LibraryStats::default()
+            }
+        }
+    }
+}
+
+/// Stamps `last_scan_at` after a successful scan (called from the scan
+/// thread once its store guard is released).
+pub(crate) fn record_scan_finished(store: &Store) {
+    if let Err(err) = store.set_meta(META_LAST_SCAN_AT, &unix_now().to_string()) {
+        log::warn!("synso: persisting last_scan_at failed: {err}");
+    }
+}
+
+/// Adds a dedup run's skip tally to the cumulative `meta` counter
+/// (called from the dedup thread on both exits — the skips describe real
+/// persisted no-ops either way).
+pub(crate) fn record_hash_run_skips(store: &Store, skips: u64) {
+    if skips == 0 {
+        return;
+    }
+    let total = meta_u64(store, META_HASH_SKIP_TOTAL) + skips;
+    if let Err(err) = store.set_meta(META_HASH_SKIP_TOTAL, &total.to_string()) {
+        log::warn!("synso: persisting hash_skip_total failed: {err}");
+    }
+}
+
+fn meta_u64(store: &Store, key: &str) -> u64 {
+    store
+        .get_meta(key)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+fn meta_i64_opt(store: &Store, key: &str) -> Option<i64> {
+    store.get_meta(key).ok().flatten().and_then(|v| v.parse().ok())
+}
+
 pub(crate) fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1211,6 +1389,10 @@ fn scan_cycle(
     };
     match outcome {
         Ok((files, dirs)) => {
+            // Status-bar persistence (Task 4) BEFORE the broadcast: the
+            // event's readers may poll `library_stats` immediately, and
+            // the stamp must already be there (state-first discipline).
+            record_scan_finished(&lock_unpoisoned(&store));
             broadcast(&subscribers, EngineEvent::ScanFinished { files, dirs });
         }
         // The failure description travels in the event (no ScanFinished is
@@ -1375,6 +1557,12 @@ fn dedup_cycle(
     );
     if outcome.cancelled {
         log::info!("synso: dedup run cancelled: {tally}");
+        // Skip-tally persistence (Task 4): skips describe persisted
+        // no-ops, so they count on both exits.
+        record_hash_run_skips(
+            &lock_unpoisoned(&dedup.store),
+            c.locked + c.placeholders + c.recycle + c.vanished,
+        );
         // Fold the book FIRST (only the partial skip count is new: the
         // closure already wrote the Cancelled phase and the last in-run
         // counters; `groups` is restored to the still-served list's count
@@ -1400,6 +1588,10 @@ fn dedup_cycle(
     }
     let groups = outcome.groups.len() as u64;
     log::info!("synso: dedup run finished: {groups} group(s); {tally}");
+    record_hash_run_skips(
+        &lock_unpoisoned(&dedup.store),
+        c.locked + c.placeholders + c.recycle + c.vanished,
+    );
     let hashed = outcome.hashed_first + outcome.hashed_full;
     // The run-completion aggregates: one alive-scan over the fresh groups
     // against the CURRENT hot index, computed OUTSIDE the bookkeeping
@@ -1456,9 +1648,39 @@ fn alive_aggregates(hot: &HotIndex, groups: &[StoredGroup]) -> (u64, u64) {
 
 /// Loads a fresh hot index from the store and swaps it in, under the store
 /// mutex (callers already holding it use [`reload_hot_index_locked`]).
-fn reload_hot_index(store: &Arc<Mutex<Store>>, hot: &Arc<RwLock<HotIndex>>) {
+fn reload_hot_index(
+    store: &Arc<Mutex<Store>>,
+    hot: &Arc<RwLock<HotIndex>>,
+    browse_cache: &Arc<browse::BrowseCache>,
+) {
     let guard = lock_unpoisoned(store);
     reload_hot_index_locked(&guard, hot);
+    drop(guard);
+    // Clear stale browse caches: entries built against the OLD index
+    // (possibly cold/empty) must not survive the swap — the 15s grace
+    // period would serve them ("All → 0 slots" bug).
+    browse_cache.clear();
+    // Warm the browse sorted caches so the user's first click on any
+    // rail item is a cache hit, not a 1–2s sort wait.
+    let hot = Arc::clone(hot);
+    let cache = Arc::clone(browse_cache);
+    let sort = BrowseSort { key: BrowseSortKey::Path, desc: false };
+    let scopes = [
+        BrowseScope::All,
+        BrowseScope::ByType { t: browse::ExtKind::Image },
+        BrowseScope::ByType { t: browse::ExtKind::Video },
+        BrowseScope::ByType { t: browse::ExtKind::Audio },
+        BrowseScope::ByType { t: browse::ExtKind::Doc },
+    ];
+    for scope in &scopes {
+        {
+            let hot_guard = read_unpoisoned(&hot);
+            let v = cache.get_or_build(&hot_guard, scope, &sort);
+            log::info!("synso: prewarm {:?} → {} slots", scope, v.len());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    log::info!("synso: browse prewarm complete");
 }
 
 fn reload_hot_index_locked(store: &Store, hot: &Arc<RwLock<HotIndex>>) {
@@ -1872,6 +2094,84 @@ mod tests {
         let reopened = open_engine(&db_path, &root_a);
         wait_warm(&reopened);
         assert_eq!(reopened.stats().files, 3);
+    }
+
+    /// v1 UI plan 1 · Task 4: the status-bar aggregate over an EMPTY
+    /// library — every field zero, `last_scan_at` absent, no panic.
+    #[test]
+    fn library_stats_empty_library_is_all_zero() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("empty.db");
+        let engine = open_engine(&db_path, tmp.path());
+        let stats = engine.library_stats();
+        assert_eq!(stats, LibraryStats::default());
+        assert_eq!(stats.last_scan_at, None);
+    }
+
+    /// The hashed counts are LIVE row counts (whatever wrote them), the
+    /// byte/dir sums count what the index actually holds.
+    #[test]
+    fn library_stats_counts_rows_and_hashes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = write_fixture(tmp.path());
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        let (_, files, dirs) = wait_scan_finished(&rx);
+        assert_eq!(files, 3);
+        assert_eq!(dirs, 2);
+
+        // One file fully hashed, a second with only the sampling hash.
+        // Each update carries ITS OWN row's snapshot (mtime+size) — the
+        // write is guarded by that identity.
+        {
+            let mut store = crate::store::Store::open(&db_path).unwrap();
+            let updates: Vec<crate::store::HashUpdate> = store
+                .all_files()
+                .unwrap()
+                .iter()
+                .filter(|r| r.name == "notes.txt" || r.name == "final.pdf")
+                .map(|r| crate::store::HashUpdate {
+                    id: r.id,
+                    mtime: r.mtime,
+                    size: r.size,
+                    hash_first: Some(if r.name == "notes.txt" { 11 } else { 33 }),
+                    hash_full: if r.name == "notes.txt" { Some(22) } else { None },
+                })
+                .collect();
+            let n = store.update_file_hashes(&updates).unwrap();
+            assert_eq!(n, 2, "both snapshot-guarded writes must land");
+        }
+
+        let stats = engine.library_stats();
+        assert_eq!(stats.files, 3);
+        assert_eq!(stats.dirs, 2);
+        assert_eq!(stats.hashed_first, 2);
+        assert_eq!(stats.hashed_full, 1);
+        assert_eq!(stats.total_bytes, 5 + 10 + 1);
+        // A successful scan stamped the time.
+        assert!(stats.last_scan_at.is_some());
+        assert!(stats.hash_skipped == 0);
+    }
+
+    /// The meta counters accumulate across runs and survive a reopen.
+    #[test]
+    fn hash_skip_total_accumulates_across_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        {
+            let store = crate::store::Store::open(&db_path).unwrap();
+            record_hash_run_skips(&store, 7);
+            record_hash_run_skips(&store, 5);
+        }
+        {
+            let store = crate::store::Store::open(&db_path).unwrap();
+            assert_eq!(meta_u64(&store, META_HASH_SKIP_TOTAL), 12);
+        }
+        // And the engine surfaces it through the same meta read.
+        let engine = open_engine(&db_path, tmp.path());
+        assert_eq!(engine.library_stats().hash_skipped, 12);
     }
 
     /// A bad pattern fails BEFORE any mutation: the error surfaces, the

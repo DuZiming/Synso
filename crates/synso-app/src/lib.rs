@@ -113,6 +113,30 @@ pub fn run() {
                 });
             }
 
+            // Frameless main window (v1 UI Task 2): native hit-testing so
+            // drag / double-click maximize / Win11 Snap Layouts survive
+            // `decorations: false` (geometry mirrors TitleBar.svelte).
+            #[cfg(windows)]
+            if let Some(win) = app.get_webview_window(tray::MAIN_WINDOW_LABEL) {
+                if let Ok(hwnd) = win.hwnd() {
+                    win_hittest::install(hwnd);
+                    // WebView2's Chromium child windows are created
+                    // asynchronously, often AFTER setup returns — the
+                    // first EnumChildWindows can find none of them. A
+                    // delayed re-install reaches them; same SUBCLASS_ID
+                    // per hwnd makes the second pass a replace, not a
+                    // stack. (HWND is a raw pointer: cross the thread
+                    // boundary as an integer — the window outlives us.)
+                    let raw = hwnd.0 as usize;
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
+                        win_hittest::install(windows::Win32::Foundation::HWND(
+                            raw as *mut core::ffi::c_void,
+                        ));
+                    });
+                }
+            }
+
             // Autostart reflection (ruling 3): align the OS registration
             // with the persisted setting (default on since the wizard).
             // Best-effort: a registry failure logs and moves on.
@@ -149,6 +173,10 @@ pub fn run() {
             commands::autostart_set,
             commands::list_volumes,
             commands::search,
+            commands::browse,
+            commands::browse_total,
+            commands::rail_counts,
+            commands::library_stats,
             commands::parse_preview,
             commands::open_path,
             commands::reveal_path,
@@ -190,6 +218,191 @@ fn dev_autoscan(app: &tauri::App) {
     if fixture {
         if let Some(state) = app.try_state::<state::AppState>() {
             state.engine.start_full_scan();
+        }
+    }
+}
+
+// ── Frameless title bar hit-testing (v1 UI plan 1 · Task 2, spec §4) ──
+// With `decorations: false` Windows sees no caption: no native drag, no
+// double-click maximize, no Win11 Snap Layouts. The `data-tauri-drag-region`
+// fallback covers drag on every platform, but Snap needs REAL non-client
+// hit codes — so the webview window (and the top-level window, whichever
+// the cursor message lands on first) get a subclass answering WM_NCHITTEST
+// from TitleBar's geometry.
+
+/// TitleBar band height in CSS px — keep in sync with
+/// `ui/src/shell/TitleBar.svelte` (`TITLEBAR_H`).
+#[cfg(windows)]
+pub const TITLEBAR_H: f32 = 40.0;
+/// Reserved band LEFT of the three window buttons for trailing TitleBar
+/// controls (the quick-search button): the hit-test leaves it to the
+/// webview so clicks there don't turn into window drags (final review
+/// #2). Keep in sync with TitleBar's trailing slot width budget.
+#[cfg(windows)]
+pub const TITLEBAR_TRAILING_W: f32 = 160.0;
+/// One title-bar window button width in CSS px — sync with
+/// `ui/src/shell/TitleBar.svelte` (`TITLEBAR_BTN_W`).
+#[cfg(windows)]
+pub const TITLEBAR_BTN_W: f32 = 46.0;
+
+#[cfg(windows)]
+mod win_hittest {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, GetAncestor, GetClassNameW, GetWindowRect, GA_ROOT, HTCAPTION, HTCLIENT,
+        HTMAXBUTTON, WM_NCHITTEST, WNDENUMPROC,
+    };
+
+    const SUBCLASS_ID: usize = 0x5359_4E53; // "SYNS"
+
+    /// Installs the hit-test subclass on the window AND its WebView2 child
+    /// (the mouse message often lands on the child first — the webview
+    /// covers the whole client area). Geometry is always computed against
+    /// the ROOT window, so it is identical whichever hwnd asks.
+    pub fn install(root: HWND) {
+        unsafe {
+            let mut ok = SetWindowSubclass(root, Some(subclass_proc), SUBCLASS_ID, 0).as_bool();
+            // Subclass every Chromium-widget descendant: the WebView2 host
+            // is `Chrome_WidgetWin_*`, and the exact level the cursor
+            // message reaches varies by WebView2 version.
+            let mut targets: Vec<HWND> = Vec::new();
+            let lparam = LPARAM(&mut targets as *mut _ as isize);
+            let proc: WNDENUMPROC = Some(enum_proc);
+            let _ = EnumChildWindows(Some(root), proc, lparam);
+            for hwnd in targets {
+                ok |= SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0).as_bool();
+            }
+            if ok {
+                log::info!("synso: titlebar hit-test subclass installed");
+            } else {
+                log::warn!(
+                    "synso: SetWindowSubclass failed — drag falls back to the JS drag region"
+                );
+            }
+        }
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        let mut name = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut name);
+        let name = String::from_utf16_lossy(&name[..len.max(0) as usize]);
+        if name.starts_with("Chrome_WidgetWin_") {
+            let targets = &mut *(lparam.0 as *mut Vec<HWND>);
+            targets.push(hwnd);
+        }
+        windows::core::BOOL(1) // keep enumerating
+    }
+
+    unsafe extern "system" fn subclass_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        if msg == WM_NCHITTEST {
+            // Screen coords packed as two signed 16-bit values.
+            let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+            // Geometry against the ROOT window regardless of which
+            // descendant received the message.
+            let root = GetAncestor(hwnd, GA_ROOT);
+            let base = if root.0.is_null() { hwnd } else { root };
+            let mut rect = RECT::default();
+            if GetWindowRect(base, &mut rect).is_ok() {
+                let dpi = GetDpiForWindow(base);
+                let scale = dpi as f32 / 96.0;
+                let bar_h = (super::TITLEBAR_H * scale) as i32;
+                let btn_w = (super::TITLEBAR_BTN_W * scale) as i32;
+                let trail_w = (super::TITLEBAR_TRAILING_W * scale) as i32;
+                if let Some(hit) = classify(
+                    x - rect.left,
+                    y - rect.top,
+                    rect.right - rect.left,
+                    bar_h,
+                    btn_w,
+                    trail_w,
+                ) {
+                    return LRESULT(hit as isize);
+                }            }
+        }
+        DefSubclassProc(hwnd, msg, wparam, lparam)
+    }
+
+    /// Pure geometry → hit code. `None` = not ours (below the title bar or
+    /// outside the window): fall through to the default handler so the
+    /// webview keeps normal mouse behavior. `trail_w` is the reserved
+    /// control band left of the window buttons (quick-search et al.) —
+    /// the webview owns it, or its clicks become drags.
+    fn classify(
+        local_x: i32,
+        local_y: i32,
+        width: i32,
+        bar_h: i32,
+        btn_w: i32,
+        trail_w: i32,
+    ) -> Option<u32> {
+        if local_x < 0 || local_y < 0 || local_y >= bar_h {
+            return None;
+        }
+        // Three buttons flush right: [min][max][close].
+        let in_max = local_x >= width - 2 * btn_w && local_x < width - btn_w;
+        if in_max {
+            return Some(HTMAXBUTTON);
+        }
+        if local_x >= width - 3 * btn_w {
+            return Some(HTCLIENT); // min/close: the webview owns them
+        }
+        if local_x >= width - 3 * btn_w - trail_w {
+            return Some(HTCLIENT); // trailing controls: the webview owns them
+        }
+        Some(HTCAPTION)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        // 1000px window, 40px bar, 46px buttons → bands:
+        // [0,862) caption · [862,908) min · [908,954) max · [954,1000) close
+        #[test]
+        fn caption_in_bar_left_of_buttons() {
+            assert_eq!(classify(10, 10, 1000, 40, 46, 160), Some(HTCAPTION));
+            assert_eq!(classify(500, 39, 1000, 40, 46, 160), Some(HTCAPTION));
+        }
+
+        #[test]
+        fn max_button_band_is_htmaxbutton() {
+            assert_eq!(classify(908, 10, 1000, 40, 46, 160), Some(HTMAXBUTTON));
+            assert_eq!(classify(920, 5, 1000, 40, 46, 160), Some(HTMAXBUTTON));
+            assert_eq!(classify(953, 39, 1000, 40, 46, 160), Some(HTMAXBUTTON));
+        }
+
+        #[test]
+        fn min_and_close_buttons_stay_client() {
+            assert_eq!(classify(870, 10, 1000, 40, 46, 160), Some(HTCLIENT));
+            assert_eq!(classify(980, 10, 1000, 40, 46, 160), Some(HTCLIENT));
+        }
+
+        #[test]
+        fn trailing_controls_band_stays_client() {
+            // The trailing slot (quick-search button) sits left of the
+            // three window buttons; the native hit-test must NOT claim
+            // it as caption or the click becomes a window drag.
+            assert_eq!(classify(1000 - 3 * 46 - 10, 10, 1000, 40, 46, 160), Some(HTCLIENT));
+            assert_eq!(classify(1000 - 3 * 46 - 155, 20, 1000, 40, 46, 160), Some(HTCLIENT));
+            // Just left of the trailing band is still caption.
+            assert_eq!(classify(1000 - 3 * 46 - 165, 10, 1000, 40, 46, 160), Some(HTCAPTION));
+        }
+
+        #[test]
+        fn below_bar_and_outside_fall_through() {
+            assert_eq!(classify(500, 40, 1000, 40, 46, 160), None);
+            assert_eq!(classify(500, 400, 1000, 40, 46, 160), None);
+            assert_eq!(classify(-5, 10, 1000, 40, 46, 160), None);
         }
     }
 }

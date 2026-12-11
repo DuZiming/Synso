@@ -35,6 +35,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::MAIN_SEPARATOR;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::model::{FileId, FileRecord};
 use crate::store::Store;
@@ -633,6 +634,20 @@ pub struct HotIndex {
     skipped_oversized: u64,
     /// True once an initial full load completed.
     warm: bool,
+    /// Mutation epoch (see [`next_epoch`]): every load/upsert/remove bumps
+    /// it, so derived caches (browse's sorted slot vectors) can detect
+    /// staleness with one integer compare. Monotonic across HotIndex
+    /// instances — a reload's fresh epoch is always ahead of the replaced
+    /// index's, so no cross-instance collision is possible.
+    epoch: u64,
+}
+
+/// Global, process-wide mutation epoch for [`HotIndex::epoch`] — shared by
+/// every instance so whole-index reloads cannot reuse an epoch value a
+/// previous instance already published to a cache.
+pub(crate) fn next_epoch() -> u64 {
+    static GLOBAL: AtomicU64 = AtomicU64::new(1);
+    GLOBAL.fetch_add(1, Ordering::Relaxed)
 }
 
 impl HotIndex {
@@ -783,6 +798,7 @@ impl HotIndex {
             next_file_id += 1;
             hot.push(rec).expect("synthetic ids fit u32");
         }
+        hot.epoch = next_epoch();
         hot
     }
 
@@ -847,6 +863,7 @@ impl HotIndex {
                 index.skipped_oversized
             );
         }
+        index.epoch = next_epoch();
         Ok(index)
     }
 
@@ -981,6 +998,7 @@ impl HotIndex {
                 self.skipped_oversized - skips_before
             );
         }
+        self.epoch = next_epoch();
         Ok(())
     }
 
@@ -1093,6 +1111,9 @@ impl HotIndex {
         with_name.push(name);
         if let Some(subtree_root) = self.resolve_dir(&with_name) {
             self.purge_dir_rows(subtree_root);
+        }
+        if removed.is_some() {
+            self.epoch = next_epoch();
         }
         removed
     }
@@ -1494,6 +1515,14 @@ impl HotIndex {
     /// True once the initial full load completed.
     pub fn is_warm(&self) -> bool {
         self.warm
+    }
+
+    /// Current mutation epoch (see the `epoch` field): moves on every
+    /// load/upsert/remove. Caches derived from index content compare
+    /// against this to detect staleness.
+    #[inline]
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 
     /// Total bytes held by the arenas: name lowercase + name original +

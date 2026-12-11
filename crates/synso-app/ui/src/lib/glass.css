@@ -1,0 +1,82 @@
+/* ============================================================================
+ * 玻璃工具类(spec §4 悬浮毛玻璃)。配方是全局约束,值不得在组件里复写:
+ * 玻璃砖 = 半透明白 + backdrop 模糊提饱和 + 上缘高光 + 离地投影。
+ * ========================================================================== */
+
+/* 窗口光域:整片底色 + 四块大半径柔光斑 + 3% 噪点防色带。
+ * 用在窗口最外层容器(如 body > 根元素);面板全部悬浮其上。 */
+.light-field {
+  position: relative;
+  min-height: 100vh;
+  background:
+    radial-gradient(
+      560px 380px at 12% 6%,
+      rgba(88, 178, 154, 0.5),
+      transparent 62%
+    ),
+    radial-gradient(
+      520px 340px at 88% 10%,
+      rgba(126, 138, 205, 0.42),
+      transparent 60%
+    ),
+    radial-gradient(
+      640px 420px at 78% 96%,
+      rgba(228, 176, 124, 0.42),
+      transparent 62%
+    ),
+    radial-gradient(
+      460px 360px at 18% 92%,
+      rgba(214, 150, 170, 0.3),
+      transparent 60%
+    ),
+    linear-gradient(160deg, #f3f5f8 0%, #e9edf3 100%);
+}
+
+.light-field::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+}
+
+/* 悬浮玻璃砖(面板/工具条/卡片通用底) */
+.glass {
+  background: rgba(255, 255, 255, 0.55);
+  backdrop-filter: blur(var(--blur-glass)) saturate(1.5);
+  -webkit-backdrop-filter: blur(var(--blur-glass)) saturate(1.5);
+  border: 1px solid var(--border-glass);
+  box-shadow:
+    var(--shadow-lift),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+/* 选中态:抬起 2px + 青瓷描边 + 更深的影——"把卡片拿了起来" */
+.glass-raised {
+  transform: translateY(-2px);
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 14px 34px rgba(46, 138, 118, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-raised {
+    transition: none;
+  }
+}
+
+/* 计数/大小/时间:等宽数字(列表右对齐不跳动) */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Glass surfaces' interactive children get a visible focus ring (the
+ * reduced-motion media query needs nothing here — focus is not motion). */
+.glass :where(button, select, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

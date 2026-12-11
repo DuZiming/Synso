@@ -1,0 +1,157 @@
+#include "engine_bridge.h"
+#include <QMetaObject>
+#include <QCoreApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QDateTime>
+#include <QDebug>
+
+static EngineBridge* s_instance = nullptr;
+
+EngineBridge* EngineBridge::instance() {
+    return s_instance;
+}
+
+EngineBridge::EngineBridge(QObject* parent) : QObject(parent) {
+    s_instance = this;
+}
+
+EngineBridge::~EngineBridge() {
+    if (m_handle) {
+        synso_engine_close(m_handle);
+        m_handle = nullptr;
+    }
+    s_instance = nullptr;
+}
+
+void EngineBridge::open(const QString& dbPath) {
+    m_handle = synso_engine_open(dbPath.toUtf8().constData());
+    if (!m_handle) {
+        qWarning() << "EngineBridge: failed to open engine at" << dbPath;
+        return;
+    }
+    synso_set_callback(m_handle, &EngineBridge::onRustEvent);
+    refreshStats();
+    qDebug() << "EngineBridge: engine opened";
+}
+
+SynsoBrowseResult EngineBridge::browse(const QByteArray& scopeJson,
+                                        int sortKey, bool sortDesc,
+                                        int offset, int limit) {
+    if (!m_handle) return {};
+    return synso_browse(m_handle, scopeJson.constData(), sortKey,
+                        sortDesc ? 1 : 0, offset, limit);
+}
+
+SynsoBrowseResult EngineBridge::search(const QString& query,
+                                         int offset, int limit) {
+    if (!m_handle) return {};
+    return synso_search(m_handle, query.toUtf8().constData(), offset, limit);
+}
+
+void EngineBridge::freeBrowseResult(SynsoBrowseResult* result) {
+    synso_free_browse_result(result);
+}
+
+int64_t* EngineBridge::railCounts() {
+    if (!m_handle) return nullptr;
+    return synso_rail_counts(m_handle);
+}
+
+void EngineBridge::freeRailCounts(int64_t* counts) {
+    synso_free_i64_array(counts);
+}
+
+void EngineBridge::scanStart() {
+    if (m_handle) synso_scan_start(m_handle);
+}
+
+void EngineBridge::dedupStart() {
+    if (m_handle) synso_dedup_start(m_handle);
+}
+
+QByteArray EngineBridge::capacityTree(const QString& rootPath, int depth) {
+    if (!m_handle) return {};
+    char* json = synso_capacity_tree(m_handle, rootPath.toUtf8().constData(), depth);
+    if (!json) return {};
+    QByteArray result(json);
+    synso_free_string(json);
+    return result;
+}
+
+void EngineBridge::freeString(char* s) {
+    synso_free_string(s);
+}
+
+void EngineBridge::refreshStats() {
+    if (!m_handle) return;
+    m_stats = synso_library_stats(m_handle);
+    emit statsChanged();
+}
+
+// ── Rust → Qt event bridge ──
+
+void EngineBridge::onRustEvent(int32_t type, const char* payload) {
+    // This runs on the Rust event-forwarder thread. We MUST dispatch
+    // to the Qt main thread via QueuedConnection — touching QML/Qt
+    // objects from a non-GUI thread is undefined behavior.
+    auto* obj = s_instance;
+    if (!obj) return;
+
+    QByteArray payloadCopy(payload);
+    int32_t typeCopy = type;
+
+    QMetaObject::invokeMethod(qApp, [obj, typeCopy, payloadCopy]() {
+        QJsonDocument doc = QJsonDocument::fromJson(payloadCopy);
+        QJsonObject json = doc.object();
+
+        switch (typeCopy) {
+        case 0: // scan-progress
+            emit obj->scanProgress(
+                json["done"].toInteger(), json["total"].toInteger());
+            break;
+        case 1: // scan-finished
+            emit obj->scanFinished(
+                json["files"].toInteger(), json["dirs"].toInteger());
+            obj->refreshStats();
+            break;
+        case 2: // scan-failed
+            qWarning() << "Scan failed:" << json["message"].toString();
+            break;
+        case 3: // fs-changed (consumed by Rust, shouldn't reach here)
+            break;
+        case 5: // dedup-finished
+            emit obj->dedupFinished(json["groups"].toInteger());
+            break;
+        default:
+            break;
+        }
+    }, Qt::QueuedConnection);
+}
+
+// ── Stats property formatters ──
+
+static QString formatBytes(int64_t bytes) {
+    double s = static_cast<double>(bytes);
+    if (s < 1024) return QString("%1 B").arg(bytes);
+    if (s < 1048576) return QString::asprintf("%.1f KB", s / 1024);
+    if (s < 1073741824) return QString::asprintf("%.1f MB", s / 1048576);
+    if (s < 1099511627776.0) return QString::asprintf("%.1f GB", s / 1073741824);
+    return QString::asprintf("%.1f TB", s / 1099511627776.0);
+}
+
+QString EngineBridge::totalBytesText() const {
+    return formatBytes(m_stats.total_bytes);
+}
+
+QString EngineBridge::hashPercentText() const {
+    if (m_stats.files <= 0) return "—";
+    int pct = static_cast<int>(m_stats.hashed_full * 100 / m_stats.files);
+    return QString("%1%").arg(pct);
+}
+
+QString EngineBridge::lastScanText() const {
+    if (m_stats.last_scan_at <= 0) return "—";
+    QDateTime dt = QDateTime::fromSecsSinceEpoch(m_stats.last_scan_at);
+    return dt.toString("yyyy-MM-dd hh:mm");
+}

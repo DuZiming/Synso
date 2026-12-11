@@ -1,0 +1,65 @@
+#pragma once
+#include <QObject>
+#include <QString>
+#include "synso_ffi.h"
+
+// EngineBridge: the single C++ wrapper over the Rust FFI.
+// Owns the engine handle; receives Rust events on a background thread
+// and re-emits them as Qt signals on the main thread (via QueuedConnection).
+
+class EngineBridge : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(qint64 totalFiles READ totalFiles NOTIFY statsChanged)
+    Q_PROPERTY(qint64 totalDirs READ totalDirs NOTIFY statsChanged)
+    Q_PROPERTY(QString totalBytesText READ totalBytesText NOTIFY statsChanged)
+    Q_PROPERTY(QString hashPercentText READ hashPercentText NOTIFY statsChanged)
+    Q_PROPERTY(QString lastScanText READ lastScanText NOTIFY statsChanged)
+
+public:
+    static EngineBridge* instance();
+
+    explicit EngineBridge(QObject* parent = nullptr);
+    ~EngineBridge() override;
+
+    void open(const QString& dbPath);
+
+    Q_INVOKABLE void scanStart();
+    Q_INVOKABLE void dedupStart();
+
+    // Expose raw handle for DedupModel etc. (calls C API directly)
+    SynsoEngineHandle* handle() const { return m_handle; }
+
+    // C API wrappers (called from FileModel etc.)
+    SynsoBrowseResult browse(const QByteArray& scopeJson, int sortKey,
+                              bool sortDesc, int offset, int limit);
+    SynsoBrowseResult search(const QString& query, int offset, int limit);
+    void freeBrowseResult(SynsoBrowseResult* result);
+    int64_t* railCounts();
+    void freeRailCounts(int64_t* counts);
+
+    // Capacity tree (JSON string, caller frees with synso_free_string)
+    QByteArray capacityTree(const QString& rootPath, int depth);
+    void freeString(char* s);
+
+    // Stats properties
+    qint64 totalFiles() const { return m_stats.files; }
+    qint64 totalDirs() const { return m_stats.dirs; }
+    QString totalBytesText() const;
+    QString hashPercentText() const;
+    QString lastScanText() const;
+
+    void refreshStats();
+
+signals:
+    void statsChanged();
+    void scanFinished(qint64 files, qint64 dirs);
+    void scanProgress(qint64 done, qint64 total);
+    void dedupFinished(qint64 groups);
+
+private:
+    static void onRustEvent(int32_t type, const char* payload);
+
+    SynsoEngineHandle* m_handle = nullptr;
+    friend class DedupModel;
+    SynsoLibraryStatsC m_stats = {};
+};

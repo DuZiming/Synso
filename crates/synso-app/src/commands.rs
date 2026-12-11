@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use synso_core::{
-    DedupPage, DedupState, EngineStats, Hit, ParsedQuery, SearchResult, Settings, SizeNode,
-    VolumeInfo,
+    BrowsePage, BrowseScope, BrowseSort, DedupPage, DedupState, EngineStats, Hit, LibraryStats,
+    ParsedQuery, SearchResult, Settings, SizeNode, VolumeInfo,
 };
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
@@ -198,6 +198,61 @@ pub async fn search(
     limit: u32,
 ) -> Result<SearchResult, String> {
     Ok(state.engine.search(&q, offset, limit))
+}
+
+/// Sorted, paged library enumeration for the browser home (v1 UI plan 1
+/// · Task 3): whole library or one format bucket, any sort axis,
+/// deep-offset safe. `limit` clamps to 200 in the engine.
+///
+/// Async (thread-pool — same reason as `search`): a cache miss builds
+/// the sorted slot vector under the hot read guard (~100-200ms at
+/// 1.8M files, once per scope/sort after each index mutation), and Tauri
+/// runs sync commands on the main thread — a sync `browse` would freeze
+/// every window for that build.
+#[tauri::command]
+pub async fn browse(
+    state: State<'_, AppState>,
+    scope: BrowseScope,
+    sort: BrowseSort,
+    offset: u32,
+    limit: u32,
+) -> Result<BrowsePage, String> {
+    Ok(state.engine.browse(scope, sort, offset, limit))
+}
+
+/// Matching-file count for `scope` — the rail badges' fast path (an
+/// O(n) hot-index tally, no sort; see `Engine::browse_total`).
+///
+/// Async like `browse`: the tally walks the hot index under its read
+/// guard (~10-30ms at 1.3M files) and must stay off the main thread.
+#[tauri::command]
+pub async fn browse_total(state: State<'_, AppState>, scope: BrowseScope) -> Result<u64, String> {
+    Ok(state.engine.browse_total(scope))
+}
+
+/// All five rail badge counts (All/Image/Video/Audio/Doc) in ONE invoke
+/// and one hot-lock acquisition — the batched replacement for five
+/// `browse_total` calls (each an IPC message through the WebView2
+/// bridge, which accumulates memory per message).
+///
+/// Async (thread-pool — same reason as `browse`): the hot read lock can
+/// be delayed by a watcher write batch; a sync command would freeze the
+/// main thread for the wait.
+#[tauri::command]
+pub async fn rail_counts(state: State<'_, AppState>) -> Result<[u64; 5], String> {
+    Ok(state.engine.rail_counts())
+}
+
+/// The status-bar snapshot (v1 UI plan 1 · Task 4, spec §9): library
+/// shape + hashing progress + last-scan stamp. See `LibraryStats` for
+/// each field's source (live row counts vs cumulative meta counters).
+///
+/// Async (thread-pool — same reason as `browse`): the aggregate is one
+/// full-table pass (tens of ms at 1.8M rows) under the store lock, which
+/// a running scan holds for its whole walk.
+#[tauri::command]
+pub async fn library_stats(state: State<'_, AppState>) -> Result<LibraryStats, String> {
+    Ok(state.engine.library_stats())
 }
 
 /// The engine's own parse of the query, for the quick window's modifier

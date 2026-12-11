@@ -134,6 +134,53 @@ export interface SearchResult {
   total: number;
 }
 
+// ── Library browser (v1 UI plan 1 · Task 3) ──────────────────────────
+
+/** File-type bucket: the default format views + browse type filter. */
+export type ExtKind = "image" | "video" | "audio" | "doc" | "other";
+
+/** What `browse` enumerates: the whole library, or one format bucket
+ * (default format views are dynamic filters, not collections). */
+export type BrowseScope = { kind: "all" } | { kind: "byType"; value: { t: ExtKind } };
+
+export type BrowseSortKey = "name" | "path" | "size" | "mtime";
+
+export interface BrowseSort {
+  key: BrowseSortKey;
+  desc: boolean;
+}
+
+/// Mirror of `synso_core::BrowseItem` (`browse`'s rows): one file of the
+/// enumeration. `ext` is lowercase without the dot; `null` = none.
+export interface BrowseItem {
+  id: number;
+  path: string;
+  name: string;
+  size: number;
+  mtime: number;
+  ext: string | null;
+}
+
+export interface BrowsePage {
+  items: BrowseItem[];
+  total: number;
+}
+
+/// Mirror of `synso_core::LibraryStats` (the status bar's snapshot):
+/// library shape + hashing progress. `hashedFirst`/`hashedFull` are
+/// live row counts; `hashSkipped` is the cumulative dedup-run skip
+/// tally; `lastScanAt` is the last successful scan (epoch seconds,
+/// null = never).
+export interface LibraryStats {
+  files: number;
+  dirs: number;
+  totalBytes: number;
+  hashedFirst: number;
+  hashedFull: number;
+  hashSkipped: number;
+  lastScanAt: number | null;
+}
+
 /// Mirror of `synso_core::ParsedQuery` (`parse_preview`'s payload): the
 /// modifiers the engine recognized, for the quick window's chips. `null`
 /// fields are absent modifiers.

@@ -8,6 +8,7 @@
     "dev": "npm --prefix ui run dev",
     "build": "npm --prefix ui run build",
     "check": "npm --prefix ui run check",
-    "check:i18n": "npm --prefix ui run check:i18n"
+    "check:i18n": "npm --prefix ui run check:i18n",
+    "test": "npm --prefix ui run test"
   }
 }

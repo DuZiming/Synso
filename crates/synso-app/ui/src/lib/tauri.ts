@@ -4,6 +4,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type {
+  BrowsePage,
+  BrowseScope,
+  BrowseSort,
+  LibraryStats,
   DedupPage,
   DedupState,
   EngineStats,
@@ -65,6 +69,36 @@ export function search(
   limit: number,
 ): Promise<SearchResult> {
   return invoke("search", { q, offset, limit });
+}
+
+/** Sorted, paged library enumeration for the browser home: whole library
+ * or one format bucket, any sort axis, deep-offset safe (the engine
+ * caches the sorted vector per scope+sort; a cold index returns empty). */
+export function browse(
+  scope: BrowseScope,
+  sort: BrowseSort,
+  offset: number,
+  limit: number,
+): Promise<BrowsePage> {
+  return invoke("browse", { scope, sort, offset, limit });
+}
+
+/** Matching-file count for a scope — the rail badges' fast path (no
+ * sort behind it; safe to call on every refresh). */
+export function browseTotal(scope: BrowseScope): Promise<number> {
+  return invoke("browse_total", { scope });
+}
+
+/** All five rail badge counts in one invoke (the batched replacement
+ * for five browseTotal calls — one IPC message, one lock). */
+export function railCounts(): Promise<[number, number, number, number, number]> {
+  return invoke("rail_counts");
+}
+
+/** The status-bar snapshot: library shape + hashing progress. Cheap
+ * enough to poll (10s) and refresh on scan/dedup events. */
+export function libraryStats(): Promise<LibraryStats> {
+  return invoke("library_stats");
 }
 
 /** The engine's own parse of the query, for the quick window's chips. */

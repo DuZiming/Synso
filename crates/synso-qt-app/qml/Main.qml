@@ -1,0 +1,112 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: root
+    width: 1100
+    height: 720
+    visible: true
+    property string currentPage: "library"  // "library" | "capacity" | "dedup" | "settings"
+    title: "Synso — " + (fileModel.totalCount || 0) + " files"
+
+    // ── 光域背景 ──
+    Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "#f3f5f8" }
+            GradientStop { position: 1.0; color: "#e9edf3" }
+        }
+        Rectangle {
+            width: 400; height: 300; radius: 200
+            color: "#58b29a"; opacity: 0.12
+            anchors { top: parent.top; left: parent.left; margins: -100 }
+        }
+        Rectangle {
+            width: 350; height: 250; radius: 175
+            color: "#7e8acd"; opacity: 0.10
+            anchors { top: parent.top; right: parent.right; margins: -80 }
+        }
+        Rectangle {
+            width: 450; height: 350; radius: 225
+            color: "#e4b07c"; opacity: 0.10
+            anchors { bottom: parent.bottom; right: parent.right; margins: -120 }
+        }
+    }
+
+    // ── 三栏 + 底部状态栏 ──
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 10
+        spacing: 10
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 10
+
+            // 左栏
+            LeftRail {
+                Layout.preferredWidth: 190
+                Layout.fillHeight: true
+                onNavigateTo: (page) => root.currentPage = page
+            }
+
+            // Content area: switch between library and capacity map
+            StackLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                currentIndex: {
+                    if (root.currentPage === "library") return 0;
+                    if (root.currentPage === "capacity") return 1;
+                    if (root.currentPage === "dedup") return 2;
+                    return 3; // settings
+                }
+
+                // Library view (file list + detail)
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 10
+
+                    FileCanvas {
+                        id: canvas
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                    }
+
+                    DetailPanel {
+                        id: detail
+                        Layout.preferredWidth: 220
+                        Layout.fillHeight: true
+                        selectedRow: canvas.currentRow
+                    }
+                }
+
+                // Capacity map view
+                CapacityMap {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                }
+
+                // Dedup view
+                DedupView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                }
+
+                // Settings view
+                SettingsView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                }
+            }
+        }
+
+        // 底部状态栏
+        StatusBar {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 30
+        }
+    }
+}

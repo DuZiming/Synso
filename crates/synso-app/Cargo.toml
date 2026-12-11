@@ -61,7 +61,7 @@ tempfile.workspace = true
 # themselves empty there, breaking the first macOS build (2026-11-06
 # port). synso-core already spells it this way.
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Globalization"] }
+windows = { workspace = true, features = ["Win32_Globalization", "Win32_Foundation", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 # Windows-only: double-Ctrl summon keyboard hook (rdev). The macOS
 # event-tap path trips a GCD queue assertion (see doublectrl::spawn).
 rdev = "0.5"

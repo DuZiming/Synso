@@ -103,8 +103,15 @@ pub fn spawn_forwarder(app: AppHandle, events: Receiver<EngineEvent>) {
                             message: message.clone(),
                         },
                     ),
-                    // Pure refresh hint, no payload.
-                    EngineEvent::FsChanged => app.emit("fs-changed", ()),
+                    // FsChanged: NOT forwarded to the webview. The
+                    // watcher emits it every 1–2s on busy machines, and
+                    // every WebView2 postMessage leaks ~3MB in the
+                    // renderer's IPC bridge (2.6GB after 10 min; the
+                    // "fs-changed storm" bug). The UI polls on a 30s
+                    // cadence instead — it does not need per-event
+                    // notification. The event is consumed (dropped) so
+                    // the channel stays drained.
+                    EngineEvent::FsChanged => Ok(()),
                     EngineEvent::DedupProgress { phase, done, total } => app.emit(
                         "dedup-progress",
                         DedupProgressPayload {
