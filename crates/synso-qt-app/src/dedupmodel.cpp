@@ -101,6 +101,50 @@ void DedupModel::toggleExpanded(int row) {
     emit dataChanged(index(row), index(row), {ExpandedRole});
 }
 
+bool DedupModel::isMemberChecked(qint64 fileId) const {
+    return m_checked.contains(fileId);
+}
+
+void DedupModel::setMemberChecked(int groupRow, int memberIdx, bool checked) {
+    if (groupRow < 0 || groupRow >= m_groups.size()) return;
+    const auto& members = m_groups[groupRow].members;
+    if (memberIdx < 0 || memberIdx >= members.size()) return;
+    qint64 id = members[memberIdx].toObject()["id"].toInteger();
+    if (checked) {
+        m_checked.insert(id, members[memberIdx].toObject()["size"].toInteger());
+    } else {
+        m_checked.remove(id);
+    }
+    emit checkedChanged();
+}
+
+int DedupModel::deleteChecked() {
+    auto* bridge = EngineBridge::instance();
+    if (!bridge || m_checked.isEmpty()) return 0;
+
+    const QList<qint64> ids = m_checked.keys();
+    int deleted = bridge->deleteToTrash(ids);
+
+    m_checked.clear();
+    emit checkedChanged();
+    reload();
+    return deleted;
+}
+
+void DedupModel::clearChecked() {
+    if (m_checked.isEmpty()) return;
+    m_checked.clear();
+    emit checkedChanged();
+}
+
+QString DedupModel::checkedBytesText() const {
+    qint64 total = 0;
+    for (auto it = m_checked.cbegin(); it != m_checked.cend(); ++it) {
+        total += it.value();
+    }
+    return fmtBytes(total);
+}
+
 QHash<int, QByteArray> DedupModel::roleNames() const {
     return {
         {GroupHashRole, "groupHash"},

@@ -1,6 +1,7 @@
 #pragma once
 #include <QObject>
 #include <QString>
+#include <QList>
 #include "synso_ffi.h"
 
 // EngineBridge: the single C++ wrapper over the Rust FFI.
@@ -25,6 +26,12 @@ public:
 
     Q_INVOKABLE void scanStart();
     Q_INVOKABLE void dedupStart();
+
+    // Moves files to the OS recycle bin; returns the count actually
+    // deleted (-1 on engine error). Emits filesChanged() so list models
+    // reload (delete_to_trash updates the hot index synchronously but
+    // emits no engine event).
+    Q_INVOKABLE int deleteToTrash(const QList<qint64>& ids);
 
     // Expose raw handle for DedupModel etc. (calls C API directly)
     SynsoEngineHandle* handle() const { return m_handle; }
@@ -55,6 +62,7 @@ signals:
     void scanFinished(qint64 files, qint64 dirs);
     void scanProgress(qint64 done, qint64 total);
     void dedupFinished(qint64 groups);
+    void filesChanged();
 
 private:
     static void onRustEvent(int32_t type, const char* payload);

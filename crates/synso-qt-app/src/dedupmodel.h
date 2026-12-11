@@ -2,15 +2,24 @@
 #include <QAbstractListModel>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QHash>
+#include <QSet>
 #include <QTimer>
 
 // DedupModel: list of duplicate groups, each expandable to show member
 // files. Backed by synso_dedup_groups JSON via EngineBridge.
+//
+// Checked members are MARKED-FOR-DELETION (the summary bar's
+// "已选 N 个待删 · 预计回收 X" contract). Checks are keyed by file id
+// and survive reloads/paging; sizes are recorded at check time so the
+// summary stays truthful for ids no longer on the loaded page.
 
 class DedupModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(qint64 totalCount READ totalCount NOTIFY totalCountChanged)
     Q_PROPERTY(int dedupType READ dedupType WRITE setDedupType NOTIFY dedupTypeChanged)
+    Q_PROPERTY(int checkedCount READ checkedCount NOTIFY checkedChanged)
+    Q_PROPERTY(QString checkedBytesText READ checkedBytesText NOTIFY checkedChanged)
 
 public:
     enum Roles {
@@ -32,13 +41,22 @@ public:
     qint64 totalCount() const { return m_total; }
     int dedupType() const { return m_dedupType; }
     void setDedupType(int type);
+    int checkedCount() const { return m_checked.size(); }
+    QString checkedBytesText() const;
 
     Q_INVOKABLE void toggleExpanded(int row);
     Q_INVOKABLE void reload();
+    Q_INVOKABLE bool isMemberChecked(qint64 fileId) const;
+    Q_INVOKABLE void setMemberChecked(int groupRow, int memberIdx, bool checked);
+    /// Deletes every checked id to the OS recycle bin, clears the checks,
+    /// reloads, and returns the count actually deleted.
+    Q_INVOKABLE int deleteChecked();
+    Q_INVOKABLE void clearChecked();
 
 signals:
     void totalCountChanged();
     void dedupTypeChanged();
+    void checkedChanged();
 
 private:
     struct Group {
@@ -56,4 +74,5 @@ private:
     int m_dedupType = 0;  // 0=content, 1=same-name-same-ext, 2=same-name-diff-ext
     qint64 m_total = 0;
     QVector<Group> m_groups;
+    QHash<qint64, qint64> m_checked;  // file id -> size at check time
 };

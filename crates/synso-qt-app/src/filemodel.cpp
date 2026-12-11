@@ -5,6 +5,12 @@
 #include <QDebug>
 
 FileModel::FileModel(QObject* parent) : QAbstractListModel(parent) {
+    // Trash deletions update the hot index synchronously without an
+    // engine event — the bridge's filesChanged() is the reload trigger.
+    if (auto* bridge = EngineBridge::instance()) {
+        QObject::connect(bridge, &EngineBridge::filesChanged,
+                         this, &FileModel::reload);
+    }
     QTimer::singleShot(200, this, &FileModel::reload);
 }
 

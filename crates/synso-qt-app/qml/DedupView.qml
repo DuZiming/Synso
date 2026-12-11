@@ -108,8 +108,11 @@ Rectangle {
                 }
 
                 // ── Expanded member list ──
+                // Checked = marked for deletion (the summary bar's
+                // contract). Checks are id-keyed and survive reloads.
                 Column {
                     id: memberList
+                    property int groupRow: index
                     anchors { top: groupHeader.bottom; left: parent.left; right: parent.right }
                     anchors.leftMargin: 28
                     anchors.rightMargin: 8
@@ -121,7 +124,7 @@ Rectangle {
 
                         Rectangle {
                             width: parent ? parent.width : 400
-                            height: 28
+                            height: 30
                             radius: 5
                             color: memberMa.containsMouse ? "#f0f0f0" : "transparent"
 
@@ -130,11 +133,29 @@ Rectangle {
                                 anchors.leftMargin: 8
                                 spacing: 8
 
+                                CheckBox {
+                                    checked: dedupModel.isMemberChecked(modelData.id)
+                                    onClicked: dedupModel.setMemberChecked(
+                                        memberList.groupRow, index, checked)
+                                }
                                 Text {
                                     text: modelData.name || ""
                                     font.pixelSize: 11
                                     elide: Text.ElideMiddle
                                     Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: modelData.path || ""
+                                    font.pixelSize: 9; color: "#8b95a0"
+                                    elide: Text.ElideMiddle
+                                    Layout.maximumWidth: 200
+                                }
+                                Text {
+                                    text: modelData.mtime > 0
+                                        ? Qt.formatDateTime(new Date(modelData.mtime * 1000), "yyyy-MM-dd hh:mm")
+                                        : "—"
+                                    font.pixelSize: 10; color: "#8b95a0"
+                                    Layout.preferredWidth: 90
                                 }
                                 Text {
                                     text: {
@@ -144,6 +165,8 @@ Rectangle {
                                         return (s/1073741824).toFixed(1) + " GB";
                                     }
                                     font.pixelSize: 10; color: "#59626d"
+                                    Layout.preferredWidth: 62
+                                    horizontalAlignment: Text.AlignRight
                                 }
                             }
                             MouseArea {
@@ -162,28 +185,69 @@ Rectangle {
             }
         }
 
-        // ── Summary bar ──
+        // ── Summary bar (live) ──
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 28
+            Layout.preferredHeight: 34
             radius: 6
             color: "#f8f9fa"
 
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 10
-                spacing: 15
+                anchors.rightMargin: 10
+                spacing: 12
 
                 Text {
-                    text: "选中操作"
-                    font.pixelSize: 10; color: "#8b95a0"
+                    text: dedupModel.checkedCount > 0
+                        ? "已选 " + dedupModel.checkedCount + " 个文件待删 · 预计回收 "
+                          + dedupModel.checkedBytesText
+                        : "展开分组,勾选要删除的文件"
+                    font.pixelSize: 10
+                    color: dedupModel.checkedCount > 0 ? "#c9825f" : "#8b95a0"
                 }
                 Text {
-                    text: "点击分组展开/收起 · 展开后勾选文件"
-                    font.pixelSize: 10; color: "#8b95a0"
+                    id: deleteResult
+                    text: ""
+                    font.pixelSize: 10; color: "#2e8a76"
+                    visible: text !== ""
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
                 }
-                Item { Layout.fillWidth: true }
+                Item { Layout.fillWidth: !deleteResult.visible }
+                Button {
+                    text: "删除到回收站"
+                    font.pixelSize: 10
+                    enabled: dedupModel.checkedCount > 0
+                    onClicked: confirmDialog.open()
+                }
             }
+        }
+    }
+
+    // ── Delete confirmation ──
+    Dialog {
+        id: confirmDialog
+        modal: true
+        focus: true
+        title: "删除到回收站"
+        width: 320
+        standardButtons: Dialog.Yes | Dialog.No
+
+        anchors.centerIn: parent
+
+        Label {
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: "将删除 " + dedupModel.checkedCount + " 个文件到系统回收站,预计回收 "
+                  + dedupModel.checkedBytesText + "。\n删除后可在系统回收站恢复。"
+        }
+        onAccepted: {
+            var n = dedupModel.checkedCount;
+            var m = dedupModel.deleteChecked();
+            deleteResult.text = (m === n)
+                ? "已删除 " + m + " 个文件"
+                : "已删除 " + m + " 个;其余 " + (n - m) + " 个已不在磁盘,自动跳过";
         }
     }
 }

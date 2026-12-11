@@ -418,6 +418,7 @@ debug\moc_engine_bridge.cpp: src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qobject_impl.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbindingstorage.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
 		synso_ffi.h \
 		debug\moc_predefs.h \
 		C:\Qt\6.8.3\msvc2022_64\bin\moc.exe
@@ -554,6 +555,8 @@ debug\moc_dedupmodel.cpp: src\dedupmodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qendian.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QJsonObject \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qjsonobject.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QSet \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QTimer \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbasictimer.h \
@@ -768,6 +771,7 @@ debug\main.obj: src\main.cpp C:\Qt\6.8.3\msvc2022_64\include\QtGui\QGuiApplicati
 		src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QObject \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
 		synso_ffi.h \
 		src\filemodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QAbstractListModel \
@@ -782,7 +786,9 @@ debug\main.obj: src\main.cpp C:\Qt\6.8.3\msvc2022_64\include\QtGui\QGuiApplicati
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\quuid.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qendian.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QJsonObject \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qjsonobject.h
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qjsonobject.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QSet
 
 debug\filemodel.obj: src\filemodel.cpp src\filemodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QAbstractListModel \
@@ -908,6 +914,7 @@ debug\filemodel.obj: src\filemodel.cpp src\filemodel.h \
 		synso_ffi.h \
 		src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QObject \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QDateTime \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdatetime.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcalendar.h \
@@ -1017,6 +1024,7 @@ debug\engine_bridge.obj: src\engine_bridge.cpp src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qobject_impl.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbindingstorage.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
 		synso_ffi.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMetaObject \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QCoreApplication \
@@ -1199,12 +1207,15 @@ debug\dedupmodel.obj: src\dedupmodel.cpp src\dedupmodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qendian.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QJsonObject \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qjsonobject.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QSet \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QTimer \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbasictimer.h \
 		src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QObject \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
 		synso_ffi.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QJsonDocument \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qjsondocument.h \

@@ -70,6 +70,17 @@ void EngineBridge::dedupStart() {
     if (m_handle) synso_dedup_start(m_handle);
 }
 
+int EngineBridge::deleteToTrash(const QList<qint64>& ids) {
+    if (!m_handle || ids.isEmpty()) return 0;
+    int deleted = synso_delete_to_trash(m_handle, ids.constData(),
+                                        static_cast<int32_t>(ids.size()));
+    if (deleted >= 0) {
+        refreshStats();
+        emit filesChanged();
+    }
+    return deleted;
+}
+
 QByteArray EngineBridge::capacityTree(const QString& rootPath, int depth) {
     if (!m_handle) return {};
     char* json = synso_capacity_tree(m_handle, rootPath.toUtf8().constData(), depth);
