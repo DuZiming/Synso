@@ -55,11 +55,15 @@ static constexpr auto qt_meta_stringdata_ZN12EngineBridgeE = QtMocHelpers::strin
     "deleteToTrash",
     "QList<qint64>",
     "ids",
+    "volumeListJson",
     "totalFiles",
     "totalDirs",
     "totalBytesText",
     "hashPercentText",
-    "lastScanText"
+    "lastScanText",
+    "hashedFirst",
+    "hashedFull",
+    "hashSkipped"
 );
 #else  // !QT_MOC_HAS_STRINGDATA
 #error "qtmochelpers.h not found or too old."
@@ -71,24 +75,25 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-       8,   14, // methods
-       5,   82, // properties
+       9,   14, // methods
+       8,   89, // properties
        0,    0, // enums/sets
        0,    0, // constructors
        0,       // flags
        5,       // signalCount
 
  // signals: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,   62,    2, 0x06,    6 /* Public */,
-       3,    2,   63,    2, 0x06,    7 /* Public */,
-       6,    2,   68,    2, 0x06,   10 /* Public */,
-       9,    1,   73,    2, 0x06,   13 /* Public */,
-      11,    0,   76,    2, 0x06,   15 /* Public */,
+       1,    0,   68,    2, 0x06,    9 /* Public */,
+       3,    2,   69,    2, 0x06,   10 /* Public */,
+       6,    2,   74,    2, 0x06,   13 /* Public */,
+       9,    1,   79,    2, 0x06,   16 /* Public */,
+      11,    0,   82,    2, 0x06,   18 /* Public */,
 
  // methods: name, argc, parameters, tag, flags, initial metatype offsets
-      12,    0,   77,    2, 0x02,   16 /* Public */,
-      13,    0,   78,    2, 0x02,   17 /* Public */,
-      14,    1,   79,    2, 0x02,   18 /* Public */,
+      12,    0,   83,    2, 0x02,   19 /* Public */,
+      13,    0,   84,    2, 0x02,   20 /* Public */,
+      14,    1,   85,    2, 0x02,   21 /* Public */,
+      17,    0,   88,    2, 0x02,   23 /* Public */,
 
  // signals: parameters
     QMetaType::Void,
@@ -101,13 +106,17 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
     QMetaType::Void,
     QMetaType::Void,
     QMetaType::Int, 0x80000000 | 15,   16,
+    QMetaType::QString,
 
  // properties: name, type, flags, notifyId, revision
-      17, QMetaType::LongLong, 0x00015001, uint(0), 0,
       18, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      19, QMetaType::QString, 0x00015001, uint(0), 0,
+      19, QMetaType::LongLong, 0x00015001, uint(0), 0,
       20, QMetaType::QString, 0x00015001, uint(0), 0,
       21, QMetaType::QString, 0x00015001, uint(0), 0,
+      22, QMetaType::QString, 0x00015001, uint(0), 0,
+      23, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      24, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      25, QMetaType::LongLong, 0x00015001, uint(0), 0,
 
        0        // eod
 };
@@ -129,6 +138,12 @@ Q_CONSTINIT const QMetaObject EngineBridge::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<QString, std::true_type>,
         // property 'lastScanText'
         QtPrivate::TypeAndForceComplete<QString, std::true_type>,
+        // property 'hashedFirst'
+        QtPrivate::TypeAndForceComplete<qint64, std::true_type>,
+        // property 'hashedFull'
+        QtPrivate::TypeAndForceComplete<qint64, std::true_type>,
+        // property 'hashSkipped'
+        QtPrivate::TypeAndForceComplete<qint64, std::true_type>,
         // Q_OBJECT / Q_GADGET
         QtPrivate::TypeAndForceComplete<EngineBridge, std::true_type>,
         // method 'statsChanged'
@@ -152,7 +167,9 @@ Q_CONSTINIT const QMetaObject EngineBridge::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'deleteToTrash'
         QtPrivate::TypeAndForceComplete<int, std::false_type>,
-        QtPrivate::TypeAndForceComplete<const QList<qint64> &, std::false_type>
+        QtPrivate::TypeAndForceComplete<const QList<qint64> &, std::false_type>,
+        // method 'volumeListJson'
+        QtPrivate::TypeAndForceComplete<QString, std::false_type>
     >,
     nullptr
 } };
@@ -171,6 +188,8 @@ void EngineBridge::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id
         case 6: _t->dedupStart(); break;
         case 7: { int _r = _t->deleteToTrash((*reinterpret_cast< std::add_pointer_t<QList<qint64>>>(_a[1])));
             if (_a[0]) *reinterpret_cast< int*>(_a[0]) = std::move(_r); }  break;
+        case 8: { QString _r = _t->volumeListJson();
+            if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
         default: ;
         }
     }
@@ -232,6 +251,9 @@ void EngineBridge::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id
         case 2: *reinterpret_cast< QString*>(_v) = _t->totalBytesText(); break;
         case 3: *reinterpret_cast< QString*>(_v) = _t->hashPercentText(); break;
         case 4: *reinterpret_cast< QString*>(_v) = _t->lastScanText(); break;
+        case 5: *reinterpret_cast< qint64*>(_v) = _t->hashedFirst(); break;
+        case 6: *reinterpret_cast< qint64*>(_v) = _t->hashedFull(); break;
+        case 7: *reinterpret_cast< qint64*>(_v) = _t->hashSkipped(); break;
         default: break;
         }
     }
@@ -256,20 +278,20 @@ int EngineBridge::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 8)
+        if (_id < 9)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 8;
+        _id -= 9;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 8)
+        if (_id < 9)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 8;
+        _id -= 9;
     }
     if (_c == QMetaObject::ReadProperty || _c == QMetaObject::WriteProperty
             || _c == QMetaObject::ResetProperty || _c == QMetaObject::BindableProperty
             || _c == QMetaObject::RegisterPropertyMetaType) {
         qt_static_metacall(this, _c, _id, _a);
-        _id -= 5;
+        _id -= 8;
     }
     return _id;
 }

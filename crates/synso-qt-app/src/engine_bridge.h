@@ -15,6 +15,10 @@ class EngineBridge : public QObject {
     Q_PROPERTY(QString totalBytesText READ totalBytesText NOTIFY statsChanged)
     Q_PROPERTY(QString hashPercentText READ hashPercentText NOTIFY statsChanged)
     Q_PROPERTY(QString lastScanText READ lastScanText NOTIFY statsChanged)
+    // Hash coverage counters for the status-bar detail popup.
+    Q_PROPERTY(qint64 hashedFirst READ hashedFirst NOTIFY statsChanged)
+    Q_PROPERTY(qint64 hashedFull READ hashedFull NOTIFY statsChanged)
+    Q_PROPERTY(qint64 hashSkipped READ hashSkipped NOTIFY statsChanged)
 
 public:
     static EngineBridge* instance();
@@ -56,6 +60,13 @@ public:
     QString totalBytesText() const;
     QString hashPercentText() const;
     QString lastScanText() const;
+    qint64 hashedFirst() const { return m_stats.hashed_first; }
+    qint64 hashedFull() const { return m_stats.hashed_full; }
+    qint64 hashSkipped() const { return m_stats.hash_skipped; }
+
+    // Fixed volumes + index coverage (JSON array; Task 1's
+    // synso_volume_list). Owned QString copy — the C string is freed.
+    Q_INVOKABLE QString volumeListJson();
 
     void refreshStats();
 

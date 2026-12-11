@@ -101,6 +101,15 @@ void EngineBridge::refreshStats() {
     emit statsChanged();
 }
 
+QString EngineBridge::volumeListJson() {
+    if (!m_handle) return QStringLiteral("[]");
+    char* json = synso_volume_list(m_handle);
+    if (!json) return QStringLiteral("[]");
+    QString result = QString::fromUtf8(json);
+    synso_free_string(json);
+    return result;
+}
+
 // ── Rust → Qt event bridge ──
 
 void EngineBridge::onRustEvent(int32_t type, const char* payload) {
