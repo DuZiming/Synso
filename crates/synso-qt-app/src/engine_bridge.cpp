@@ -110,6 +110,26 @@ QString EngineBridge::volumeListJson() {
     return result;
 }
 
+QString EngineBridge::settingsGetJson() {
+    if (!m_handle) return QStringLiteral("{}");
+    char* json = synso_settings_get(m_handle);
+    if (!json) return QStringLiteral("{}");
+    QString result = QString::fromUtf8(json);
+    synso_free_string(json);
+    return result;
+}
+
+int EngineBridge::settingsSetJson(const QString& json) {
+    if (!m_handle) return -1;
+    return synso_settings_set(m_handle, json.toUtf8().constData());
+}
+
+int EngineBridge::applyScanOptions(const QString& volumesNl, const QString& exclusionsNl) {
+    if (!m_handle) return -1;
+    return synso_set_scan_options(m_handle, volumesNl.toUtf8().constData(),
+                                  exclusionsNl.toUtf8().constData());
+}
+
 // ── Rust → Qt event bridge ──
 
 void EngineBridge::onRustEvent(int32_t type, const char* payload) {

@@ -68,6 +68,14 @@ public:
     // synso_volume_list). Owned QString copy — the C string is freed.
     Q_INVOKABLE QString volumeListJson();
 
+    // Settings round-trip (Task 1's synso_settings_get/set; the JSON is
+    // the core Settings serde shape). set returns 0=ok 1=bad JSON
+    // 2=store error -1=bad handle. Scan scope applies live for the NEXT
+    // scan (volumes/exclusions newline-joined).
+    Q_INVOKABLE QString settingsGetJson();
+    Q_INVOKABLE int settingsSetJson(const QString& json);
+    Q_INVOKABLE int applyScanOptions(const QString& volumesNl, const QString& exclusionsNl);
+
     void refreshStats();
 
 signals:
