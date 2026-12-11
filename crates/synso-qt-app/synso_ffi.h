@@ -83,6 +83,33 @@ char* synso_dedup_groups(SynsoEngineHandle* handle,
 void synso_scan_start(SynsoEngineHandle* handle);
 void synso_dedup_start(SynsoEngineHandle* handle);
 
+// ── Recycle-bin deletion (dedup decision flow) ──
+// Returns the count actually deleted (unknown/absent ids are skipped),
+// or -1 on a parameter/engine error.
+
+int32_t synso_delete_to_trash(SynsoEngineHandle* handle,
+                              const int64_t* ids, int32_t ids_len);
+
+// ── Settings (store meta table) ──
+// get: full Settings JSON (free with synso_free_string; null on failure)
+// set: 0=ok, 1=bad JSON, 2=store error, -1=bad handle
+
+char* synso_settings_get(SynsoEngineHandle* handle);
+int32_t synso_settings_set(SynsoEngineHandle* handle, const char* settings_json);
+
+// ── Scan scope (live; applies on the next scan) ──
+// volumes/exclusions are newline-separated lists; empty volumes = all
+// fixed volumes. 0=ok, 2=engine error, -1=bad handle.
+
+int32_t synso_set_scan_options(SynsoEngineHandle* handle,
+                               const char* volumes_nl, const char* exclusions_nl);
+
+// ── Volume list (status-bar popup / capacity map) ──
+// JSON array of {path,label,total_bytes,available_bytes,used_bytes,
+// indexed_bytes,unindexed_bytes}; free with synso_free_string.
+
+char* synso_volume_list(SynsoEngineHandle* handle);
+
 // ── Memory helpers ──
 
 void synso_free_string(char* s);

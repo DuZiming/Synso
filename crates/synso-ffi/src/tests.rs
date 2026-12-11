@@ -171,4 +171,144 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(100));
         synso_engine_close(handle);
     }
+
+    // ---- Task 1: FFI basics — trash / settings / scan scope / volumes ----
+
+    /// Opens an engine handle whose ONLY scan root is `root`, so
+    /// `resolve_absolute` maps index paths onto the fixture (mirrors the
+    /// core tests' `open_engine` helper).
+    fn open_handle_with_root(db_path: &std::path::Path, root: &std::path::Path) -> *mut EngineHandle {
+        let engine = synso_core::Engine::open(
+            db_path,
+            synso_core::EngineOptions {
+                volumes: vec![root.to_string_lossy().into_owned()],
+                exclusions: Vec::new(),
+            },
+        )
+        .unwrap();
+        Box::into_raw(Box::new(EngineHandle { engine }))
+    }
+
+    /// Polls until the engine's scan has landed at least `n` files.
+    fn wait_files(handle: *mut EngineHandle, n: u64) {
+        for _ in 0..200 {
+            if unsafe { &*handle }.engine.stats().files >= n {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("scan never reached {n} files");
+    }
+
+    /// Frees a Rust-returned JSON string into an owned String (the one
+    /// legal way to consume `*mut c_char` returns).
+    fn take_json(ptr: *mut std::os::raw::c_char) -> String {
+        assert!(!ptr.is_null(), "expected a JSON string, got null");
+        let s = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned();
+        synso_free_string(ptr);
+        s
+    }
+
+    #[test]
+    fn test_settings_roundtrip_and_bad_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("settings.db");
+        let db_c = CString::new(db.to_str().unwrap()).unwrap();
+        let handle = synso_engine_open(db_c.as_ptr());
+        assert!(!handle.is_null());
+
+        // Defaults come back as valid JSON with lang=auto.
+        let v: serde_json::Value = serde_json::from_str(&take_json(synso_settings_get(handle))).unwrap();
+        assert_eq!(v["lang"], "auto");
+
+        // set lang=zh -> 0; read back zh (serde defaults fill the rest).
+        let payload = CString::new(r#"{"lang":"zh"}"#).unwrap();
+        assert_eq!(synso_settings_set(handle, payload.as_ptr()), 0);
+        let v: serde_json::Value = serde_json::from_str(&take_json(synso_settings_get(handle))).unwrap();
+        assert_eq!(v["lang"], "zh");
+
+        // Bad JSON -> 1; null handle -> -1 / null.
+        let bad = CString::new("{not json").unwrap();
+        assert_eq!(synso_settings_set(handle, bad.as_ptr()), 1);
+        assert!(synso_settings_get(std::ptr::null_mut()).is_null());
+        assert_eq!(synso_settings_set(std::ptr::null_mut(), payload.as_ptr()), -1);
+
+        // Scan options: newline-separated lists round-trip as ok.
+        let vols = CString::new("C:\\\nD:\\").unwrap();
+        let excl = CString::new("").unwrap();
+        assert_eq!(synso_set_scan_options(handle, vols.as_ptr(), excl.as_ptr()), 0);
+        assert_eq!(
+            synso_set_scan_options(std::ptr::null_mut(), vols.as_ptr(), excl.as_ptr()),
+            -1
+        );
+
+        synso_engine_close(handle);
+    }
+
+    #[test]
+    fn test_delete_to_trash_skips_unknown_ids() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("trash.db");
+        let root = tmp.path().join("fixture");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("one.txt"), b"one").unwrap();
+        std::fs::write(root.join("two.txt"), b"two").unwrap();
+
+        let handle = open_handle_with_root(&db_path, &root);
+        unsafe { &*handle }.engine.start_full_scan();
+        wait_files(handle, 2);
+
+        // Two live ids plus one that was never indexed.
+        let mut ids: Vec<i64> = unsafe { &*handle }
+            .engine
+            .search("txt", 0, 10)
+            .hits
+            .iter()
+            .map(|h| h.id as i64)
+            .collect();
+        assert_eq!(ids.len(), 2);
+        ids.push(424_242);
+
+        let n = synso_delete_to_trash(handle, ids.as_ptr(), ids.len() as i32);
+        assert_eq!(n, 2, "two real deletes; the unknown id is skipped");
+
+        // Gone from disk (the recycle bin took them)...
+        assert!(!root.join("one.txt").exists());
+        assert!(!root.join("two.txt").exists());
+        // ...and gone from the index.
+        assert_eq!(unsafe { &*handle }.engine.search("txt", 0, 10).total, 0);
+
+        // Guards: empty/null id list is a plain 0; null handle is -1.
+        assert_eq!(synso_delete_to_trash(handle, std::ptr::null(), 0), 0);
+        let one = [7_i64];
+        assert_eq!(synso_delete_to_trash(std::ptr::null_mut(), one.as_ptr(), 1), -1);
+
+        synso_engine_close(handle);
+    }
+
+    #[test]
+    fn test_volume_list_json_shape() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("vols.db");
+        let db_c = CString::new(db.to_str().unwrap()).unwrap();
+        let handle = synso_engine_open(db_c.as_ptr());
+        assert!(!handle.is_null());
+        wait_warm(handle);
+
+        let json = take_json(synso_volume_list(handle));
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let arr = v.as_array().expect("volume list is a JSON array");
+        assert!(!arr.is_empty(), "any dev/CI box has at least one fixed volume");
+        for vol in arr {
+            for key in [
+                "path", "label", "total_bytes", "available_bytes",
+                "used_bytes", "indexed_bytes", "unindexed_bytes",
+            ] {
+                assert!(vol.get(key).is_some(), "volume entry missing {key}");
+            }
+        }
+        assert!(synso_volume_list(std::ptr::null_mut()).is_null());
+
+        synso_engine_close(handle);
+    }
 }

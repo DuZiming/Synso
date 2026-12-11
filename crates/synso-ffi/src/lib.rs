@@ -6,7 +6,7 @@
 // counts.
 
 use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_int};
+use std::os::raw::c_char;
 use std::path::PathBuf;
 
 use synso_core::{
@@ -467,6 +467,142 @@ pub extern "C" fn synso_scan_start(handle: *mut EngineHandle) {
 pub extern "C" fn synso_dedup_start(handle: *mut EngineHandle) {
     if !handle.is_null() {
         unsafe { &*handle }.engine.dedup_start();
+    }
+}
+
+// ── Recycle-bin deletion (the dedup decision flow) ──
+
+/// Moves the given file ids to the OS recycle bin and updates the index
+/// in the same step. Returns the count actually deleted; unknown or
+/// already-gone ids are skipped (the engine's rule), `-1` marks a
+/// parameter/engine error. An empty list is a plain `0`.
+#[no_mangle]
+pub extern "C" fn synso_delete_to_trash(handle: *mut EngineHandle, ids: *const i64, ids_len: i32) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    let ids: Vec<synso_core::model::FileId> = if ids.is_null() || ids_len <= 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ids, ids_len as usize) }.to_vec()
+    };
+    match unsafe { &*handle }.engine.delete_to_trash(&ids) {
+        Ok(n) => n as i32,
+        Err(_) => -1,
+    }
+}
+
+// ── Settings (persisted in the store's meta table) ──
+
+/// The full [`synso_core::Settings`] as JSON (serde field names). Null on
+/// a null handle or serialization failure; free with `synso_free_string`.
+#[no_mangle]
+pub extern "C" fn synso_settings_get(handle: *mut EngineHandle) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    match serde_json::to_string(&unsafe { &*handle }.engine.settings()) {
+        Ok(s) => CString::new(s).unwrap_or_default().into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Persists settings parsed from `settings_json` (missing fields read as
+/// their defaults — send the full object from a read-modify-write).
+/// `0` ok, `1` bad JSON, `2` store error, `-1` bad handle.
+#[no_mangle]
+pub extern "C" fn synso_settings_set(handle: *mut EngineHandle, settings_json: *const c_char) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    if settings_json.is_null() {
+        return 1;
+    }
+    let Ok(json) = unsafe { CStr::from_ptr(settings_json) }.to_str() else {
+        return 1;
+    };
+    let Ok(settings) = serde_json::from_str::<synso_core::Settings>(json) else {
+        return 1;
+    };
+    match unsafe { &*handle }.engine.set_settings(&settings) {
+        Ok(()) => 0,
+        Err(_) => 2,
+    }
+}
+
+/// Live-applies the scan scope: newline-separated volume mount paths and
+/// exclusion globs (empty volumes list = all fixed volumes). Takes effect
+/// on the NEXT scan. `0` ok, `2` engine error, `-1` bad handle.
+#[no_mangle]
+pub extern "C" fn synso_set_scan_options(
+    handle: *mut EngineHandle,
+    volumes_nl: *const c_char,
+    exclusions_nl: *const c_char,
+) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    let split_nl = |p: *const c_char| -> Vec<String> {
+        if p.is_null() {
+            return Vec::new();
+        }
+        unsafe { CStr::from_ptr(p) }
+            .to_string_lossy()
+            .split('\n')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    match unsafe { &*handle }
+        .engine
+        .set_scan_options(split_nl(volumes_nl), split_nl(exclusions_nl))
+    {
+        Ok(()) => 0,
+        Err(_) => 2,
+    }
+}
+
+// ── Volume list (status-bar detail popup, capacity map) ──
+
+fn escape_json(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// All fixed local volumes with index coverage, as a JSON array of
+/// `{path,label,total_bytes,available_bytes,used_bytes,indexed_bytes,
+/// unindexed_bytes}`. The overlay fields come from the engine's hot
+/// index (0 when the volume is not indexed); free with
+/// `synso_free_string`.
+#[no_mangle]
+pub extern "C" fn synso_volume_list(handle: *mut EngineHandle) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let handle = unsafe { &*handle };
+    let mut s = String::from("[");
+    for (i, v) in synso_core::list_volumes().iter().enumerate() {
+        let (used, indexed, unindexed) = match handle.engine.volume_overlay(&v.path) {
+            Some(o) => (o.used_bytes, o.indexed_bytes, o.unindexed_bytes),
+            None => (v.total_bytes.saturating_sub(v.available_bytes), 0, 0),
+        };
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&format!(
+            "{{\"path\":\"{}\",\"label\":\"{}\",\"total_bytes\":{},\"available_bytes\":{},\"used_bytes\":{},\"indexed_bytes\":{},\"unindexed_bytes\":{}}}",
+            escape_json(&v.path),
+            escape_json(&v.label),
+            v.total_bytes,
+            v.available_bytes,
+            used,
+            indexed,
+            unindexed
+        ));
+    }
+    s.push(']');
+    match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(_) => std::ptr::null_mut(),
     }
 }
 
