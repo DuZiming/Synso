@@ -69,10 +69,12 @@ Rectangle {
 
         Rectangle { height: 1; Layout.fillWidth: true; color: "#e8e8e8" }
 
-        // ── Column headers (click to sort; browse mode) ──
-        // Keys follow the FFI mapping: 0=Name 2=Size 3=Mtime. Clicking
-        // the active column toggles direction; a new column starts
-        // asc for names, desc for size/time (the useful default).
+        // ── Column headers (click to sort) ──
+        // Keys follow the FFI mapping: 0=Name 2=Size 3=Mtime. In search
+        // mode no column is highlighted until one is picked (-1 =
+        // relevance, the per-search default); picking one sorts the FULL
+        // match set server-side. Clicking the active column toggles
+        // direction; a new column starts asc for names, desc otherwise.
         RowLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: 26
@@ -83,6 +85,10 @@ Rectangle {
                 property string label
                 property int key
                 property int labelWidth: -1
+                readonly property int activeKey: fileModel.searchMode
+                    ? fileModel.searchSortKey : fileModel.sortKey
+                readonly property bool activeDesc: fileModel.searchMode
+                    ? fileModel.searchSortDesc : fileModel.sortDesc
                 implicitWidth: labelWidth > 0 ? labelWidth : hdrTxt.implicitWidth + arrowTxt.implicitWidth + 22
                 height: 26
 
@@ -93,16 +99,16 @@ Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
                     text: hdr.label
                     font.pixelSize: 10
-                    color: fileModel.sortKey === hdr.key ? "#2e8a76" : "#8b95a0"
-                    font.bold: fileModel.sortKey === hdr.key
+                    color: hdr.activeKey === hdr.key ? "#2e8a76" : "#8b95a0"
+                    font.bold: hdr.activeKey === hdr.key
                 }
                 Text {
                     id: arrowTxt
                     anchors.right: parent.right
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    text: fileModel.sortKey === hdr.key
-                          ? (fileModel.sortDesc ? "▼" : "▲") : ""
+                    text: hdr.activeKey === hdr.key
+                          ? (hdr.activeDesc ? "▼" : "▲") : ""
                     font.pixelSize: 8
                     color: "#2e8a76"
                 }
@@ -110,11 +116,19 @@ Rectangle {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        if (fileModel.sortKey === hdr.key) {
-                            fileModel.sortDesc = !fileModel.sortDesc;
+                        var inSearch = fileModel.searchMode;
+                        if (hdr.activeKey === hdr.key) {
+                            if (inSearch) fileModel.searchSortDesc = !hdr.activeDesc;
+                            else fileModel.sortDesc = !hdr.activeDesc;
                         } else {
-                            fileModel.sortKey = hdr.key;
-                            fileModel.sortDesc = (hdr.key !== 0); // Name asc, Size/Mtime desc
+                            var desc = (hdr.key !== 0); // Name asc, Size/Mtime desc
+                            if (inSearch) {
+                                fileModel.searchSortKey = hdr.key;
+                                fileModel.searchSortDesc = desc;
+                            } else {
+                                fileModel.sortKey = hdr.key;
+                                fileModel.sortDesc = desc;
+                            }
                         }
                     }
                 }

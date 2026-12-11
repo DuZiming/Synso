@@ -951,6 +951,26 @@ impl Engine {
         self.search_parsed(&parsed, offset, limit)
     }
 
+    /// [`Engine::search`], column-sorted (wave-1 Task 5): the FULL match
+    /// set is totally ordered by `key` (Size/Mtime/Name — Path falls
+    /// back to Name) before paging, so the search view's header sorts
+    /// page correctly at any depth. Same parsing, same dimension
+    /// filters; the middle set stays slot ids (8B/hit), only the page
+    /// materializes Hits. An empty query ordered mtime-desc mirrors the
+    /// recent list.
+    pub fn search_sorted(
+        &self,
+        text: &str,
+        key: BrowseSortKey,
+        desc: bool,
+        offset: u32,
+        limit: u32,
+    ) -> SearchResult {
+        let parsed = query::parse_query(text);
+        let hot = read_unpoisoned(&self.hot);
+        query::run_sorted(&hot, &parsed, key, desc, offset, limit, unix_now())
+    }
+
     /// Sorted, paged library enumeration for the browser home (v1 UI
     /// plan 1 · Task 3): the whole library or one format bucket, by any
     /// sort axis, deep-offset safe (an O(1) slice of the cached sorted
@@ -3691,6 +3711,74 @@ mod tests {
             ".gitignore",
             "a leading dot is the hidden-file marker, not an extension split"
         );
+    }
+
+    // ------------- wave-1 pages · Task 5: sorted search ---------------
+
+    #[test]
+    fn search_sorted_orders_by_requested_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = tmp.path().join("fixture");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("doc-small.txt"), vec![0u8; 100]).unwrap();
+        fs::write(root.join("doc-mid.txt"), vec![0u8; 300]).unwrap();
+        fs::write(root.join("doc-big.txt"), vec![0u8; 900]).unwrap();
+        // Distinct settled mtimes: small oldest, big newest.
+        let set_mtime = |name: &str, secs: u64| {
+            let f = fs::OpenOptions::new().write(true).open(root.join(name)).unwrap();
+            f.set_modified(UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
+        };
+        set_mtime("doc-small.txt", 1_700_000_000);
+        set_mtime("doc-mid.txt", 1_700_100_000);
+        set_mtime("doc-big.txt", 1_700_200_000);
+
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        wait_scan_finished(&rx);
+        wait_warm(&engine);
+
+        let plain = engine.search("doc", 0, 10);
+        assert_eq!(plain.total, 3);
+
+        let by_size = engine.search_sorted("doc", BrowseSortKey::Size, true, 0, 10);
+        assert_eq!(by_size.total, 3);
+        assert_eq!(by_size.hits[0].name, "doc-big.txt");
+        assert_eq!(by_size.hits[2].name, "doc-small.txt");
+
+        let by_mtime = engine.search_sorted("doc", BrowseSortKey::Mtime, false, 0, 10);
+        assert_eq!(by_mtime.hits[0].name, "doc-small.txt", "ascending = oldest first");
+
+        // Empty query defaults to the recent list: newest first.
+        let recent = engine.search_sorted("", BrowseSortKey::Mtime, true, 0, 10);
+        assert_eq!(recent.hits[0].name, "doc-big.txt");
+
+        // Offset past the end: empty page, total intact.
+        let past = engine.search_sorted("doc", BrowseSortKey::Size, true, 5, 10);
+        assert!(past.hits.is_empty());
+        assert_eq!(past.total, 3);
+    }
+
+    #[test]
+    fn search_sorted_deep_paging_stays_monotone() {
+        let hot = HotIndex::synthetic(100_000);
+        let plain = crate::search_index(&hot, "1", 0, 1);
+        assert!(
+            plain.total >= 40_000,
+            "the wide word must hit enough of the index for the paging probe (got {})",
+            plain.total
+        );
+
+        let p1 = crate::search_index_sorted(&hot, "1", BrowseSortKey::Size, true, 0, 100);
+        let p2 = crate::search_index_sorted(&hot, "1", BrowseSortKey::Size, true, 100, 100);
+        assert_eq!(p1.total, plain.total);
+        assert!(
+            p1.hits.last().unwrap().size >= p2.hits[0].size,
+            "adjacent pages stay monotone across the page boundary"
+        );
+        let deep = crate::search_index_sorted(&hot, "1", BrowseSortKey::Size, true, 20_000, 100);
+        assert_eq!(deep.hits.len(), 100, "deep offset pages fully");
     }
 
     /// Real-library smoke (wave-1 Task 2 acceptance): the COLD walk (first

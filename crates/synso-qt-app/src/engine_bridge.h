@@ -39,7 +39,9 @@ public:
     // C API wrappers (called from FileModel etc.)
     SynsoBrowseResult browse(const QByteArray& scopeJson, int sortKey,
                               bool sortDesc, int offset, int limit);
-    SynsoBrowseResult search(const QString& query, int offset, int limit);
+    // sortKey < 0 = relevance.
+    SynsoBrowseResult search(const QString& query, int sortKey, bool sortDesc,
+                              int offset, int limit);
     void freeBrowseResult(SynsoBrowseResult* result);
     int64_t* railCounts();
     void freeRailCounts(int64_t* counts);

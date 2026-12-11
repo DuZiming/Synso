@@ -26,6 +26,16 @@ void FileModel::setQuery(const QString& q) {
     m_query = q;
     emit queryChanged();
     emit searchModeChanged();
+    // A fresh search starts at relevance (B2 §10); the user's column
+    // pick applied to the previous query, not this one.
+    if (m_searchSortKey != -1) {
+        m_searchSortKey = -1;
+        emit searchSortKeyChanged();
+    }
+    if (m_searchSortDesc) {
+        m_searchSortDesc = false;
+        emit searchSortDescChanged();
+    }
     // Debounce: reload after 200ms of no typing
     QTimer::singleShot(200, this, &FileModel::reload);
 }
@@ -44,13 +54,29 @@ void FileModel::setSortDesc(bool desc) {
     reload();
 }
 
+void FileModel::setSearchSortKey(int key) {
+    if (m_searchSortKey == key) return;
+    m_searchSortKey = key;
+    emit searchSortKeyChanged();
+    reload();
+}
+
+void FileModel::setSearchSortDesc(bool desc) {
+    if (m_searchSortDesc == desc) return;
+    m_searchSortDesc = desc;
+    emit searchSortDescChanged();
+    reload();
+}
+
 void FileModel::reload() {
     auto* bridge = EngineBridge::instance();
     if (!bridge) return;
 
     if (searchMode()) {
-        // Search mode: use synso_search
-        auto result = bridge->search(m_query, 0, 1);
+        // Search mode: relevance (-1) or a column sort via the FFI's
+        // sorted path.
+        auto result = bridge->search(m_query, m_searchSortKey,
+                                     m_searchSortDesc, 0, 1);
         m_total = result.total;
         bridge->freeBrowseResult(&result);
     } else {
@@ -80,7 +106,8 @@ void FileModel::fetchPage(int offset, int limit) const {
 
     SynsoBrowseResult result;
     if (searchMode()) {
-        result = bridge->search(m_query, offset, limit);
+        result = bridge->search(m_query, m_searchSortKey, m_searchSortDesc,
+                                offset, limit);
     } else {
         result = bridge->browse(m_scopeJson.toUtf8(), m_sortKey,
                                   m_sortDesc, offset, limit);

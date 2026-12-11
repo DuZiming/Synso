@@ -364,4 +364,43 @@ mod tests {
 
         synso_engine_close(handle);
     }
+
+    // ---- Task 5: sorted search over the FFI ----
+
+    #[test]
+    fn test_search_sorted_params() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("sort.db");
+        let root = tmp.path().join("fixture");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("rep-a.bin"), vec![0u8; 100]).unwrap();
+        std::fs::write(root.join("rep-b.bin"), vec![0u8; 300]).unwrap();
+        std::fs::write(root.join("rep-c.bin"), vec![0u8; 900]).unwrap();
+
+        let handle = open_handle_with_root(&db_path, &root);
+        unsafe { &*handle }.engine.start_full_scan();
+        wait_files(handle, 3);
+
+        // sort_key=2 (Size), desc: biggest first.
+        let q = CString::new("rep").unwrap();
+        let result = synso_search(handle, q.as_ptr(), 2, 1, 0, 50);
+        assert_eq!(result.total, 3);
+        unsafe {
+            let items = std::slice::from_raw_parts(result.items, result.count as usize);
+            assert_eq!(items[0].size, 900);
+            assert_eq!(items[2].size, 100);
+        }
+        synso_free_browse_result(&mut { result } as *mut SynsoBrowseResult);
+
+        // sort_key=-1 (relevance): unchanged default path, still 3 hits.
+        let result = synso_search(handle, q.as_ptr(), -1, 0, 0, 50);
+        assert_eq!(result.total, 3);
+        synso_free_browse_result(&mut { result } as *mut SynsoBrowseResult);
+
+        // Null guards.
+        let empty = synso_search(std::ptr::null_mut(), q.as_ptr(), -1, 0, 0, 50);
+        assert_eq!(empty.count, 0);
+
+        synso_engine_close(handle);
+    }
 }

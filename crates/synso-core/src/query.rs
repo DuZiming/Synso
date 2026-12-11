@@ -254,6 +254,71 @@ pub(crate) fn run(hot: &HotIndex, text: &str, offset: u32, limit: u32, now: i64)
     run_parsed(hot, &parse_query(text), offset, limit, now)
 }
 
+/// [`run_parsed`] with a total ordering instead of relevance: the FULL
+/// match set is collected (no ranked-head truncation — the head assumes
+/// relevance's order, which a size/mtime sort cannot honor) and sorted
+/// by `key` before paging. The middle set stays a bare `Vec<slot>`
+/// (8 bytes per hit); only the page materializes [`Hit`]s. An empty
+/// query collects on the dimension filters alone (the recent list's
+/// predicate), ordered by the requested key — mtime-desc mirrors the
+/// default recent behavior.
+pub(crate) fn run_sorted(
+    hot: &HotIndex,
+    q: &ParsedQuery,
+    key: crate::browse::BrowseSortKey,
+    desc: bool,
+    offset: u32,
+    limit: u32,
+    now: i64,
+) -> SearchResult {
+    if !hot.is_warm() {
+        return SearchResult::default();
+    }
+    let ext_id = match &q.ext {
+        Some(want) => match hot.ext_id_of(want) {
+            Some(id) => Some(id),
+            None => return SearchResult::default(),
+        },
+        None => None,
+    };
+    let path_filter = PathFilter::build(hot, &q.path_prefix);
+    let words: Vec<String> = q.text.split_whitespace().map(str::to_lowercase).collect();
+    let prepared: Vec<PreparedWord> = words.iter().map(|word| PreparedWord::new(word)).collect();
+
+    let mut total = 0u64;
+    let mut slots: Vec<usize> = Vec::new();
+    for slot in 0..hot.slot_count() {
+        if !passes_filters(hot, q, ext_id, &path_filter, slot) {
+            continue;
+        }
+        if !words.is_empty() && classify_words(hot, slot, &prepared).is_none() {
+            continue;
+        }
+        total += 1;
+        slots.push(slot);
+    }
+
+    // Whole-set sort by the key; slot asc is the deterministic
+    // tie-break in BOTH directions (desc flips only the primary axis).
+    let ord = |a: usize, b: usize| -> std::cmp::Ordering {
+        let primary = match key {
+            crate::browse::BrowseSortKey::Size => hot.size(a).cmp(&hot.size(b)),
+            crate::browse::BrowseSortKey::Mtime => hot.mtime(a).cmp(&hot.mtime(b)),
+            crate::browse::BrowseSortKey::Name | crate::browse::BrowseSortKey::Path => {
+                hot.name_lower(a).cmp(hot.name_lower(b))
+            }
+        };
+        let primary = if desc { primary.reverse() } else { primary };
+        primary.then(a.cmp(&b))
+    };
+    slots.sort_by(|&a, &b| ord(a, b));
+
+    SearchResult {
+        total,
+        hits: page(hot, &slots, offset, limit),
+    }
+}
+
 /// [`run`], over an already-parsed query. [`crate::engine::Engine::search_parsed`]
 /// is the public wrapper. The parsed dimension filters run as fast
 /// predicates BEFORE ranking and classification; ranking itself is

@@ -50,9 +50,12 @@ SynsoBrowseResult synso_browse(SynsoEngineHandle* handle,
 void synso_free_browse_result(SynsoBrowseResult* result);
 
 // ── Search ──
+// sort_key: -1 = relevance (default); 0..3 = Name/Path/Size/Mtime over
+// the full match set.
 
 SynsoBrowseResult synso_search(SynsoEngineHandle* handle,
                                  const char* query,
+                                 int32_t sort_key, int32_t sort_desc,
                                  int32_t offset, int32_t limit);
 
 // ── Rail counts (left sidebar) ──

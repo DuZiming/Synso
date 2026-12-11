@@ -111,6 +111,22 @@ pub fn search_index(hot: &HotIndex, text: &str, offset: u32, limit: u32) -> Sear
     query::run_parsed(hot, &parsed, offset, limit, engine::unix_now())
 }
 
+/// [`search_index`], column-sorted (wave-1 Task 5): the full match set
+/// totally ordered by `key` before paging, for the search view's
+/// size/mtime/name header sorts. Exposed for the same callers as
+/// [`search_index`] (embedders plus the perf harness).
+pub fn search_index_sorted(
+    hot: &HotIndex,
+    text: &str,
+    key: BrowseSortKey,
+    desc: bool,
+    offset: u32,
+    limit: u32,
+) -> SearchResult {
+    let parsed = parse_query(text);
+    query::run_sorted(hot, &parsed, key, desc, offset, limit, engine::unix_now())
+}
+
 /// Error type for all synso-core operations.
 #[derive(Debug, thiserror::Error)]
 pub enum SynsoError {

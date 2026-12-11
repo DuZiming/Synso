@@ -204,10 +204,15 @@ pub extern "C" fn synso_free_browse_result(result: *mut SynsoBrowseResult) {
 
 // ── Search ──
 
+/// `sort_key`: -1 = relevance (the default path); 0..3 = Name/Path/
+/// Size/Mtime over the FULL match set (Engine::search_sorted). Hits and
+/// total are shaped exactly like the relevance path.
 #[no_mangle]
 pub extern "C" fn synso_search(
     handle: *mut EngineHandle,
     query: *const c_char,
+    sort_key: i32,
+    sort_desc: i32,
     offset: i32,
     limit: i32,
 ) -> SynsoBrowseResult {
@@ -225,7 +230,23 @@ pub extern "C" fn synso_search(
         Err(_) => return empty,
     };
 
-    let result = handle.engine.search(query_str, offset.max(0) as u32, limit.max(0).max(200) as u32);
+    let result = if sort_key >= 0 && sort_key <= 3 {
+        let key = match sort_key {
+            0 => synso_core::BrowseSortKey::Name,
+            1 => synso_core::BrowseSortKey::Path,
+            2 => synso_core::BrowseSortKey::Size,
+            _ => synso_core::BrowseSortKey::Mtime,
+        };
+        handle.engine.search_sorted(
+            query_str,
+            key,
+            sort_desc != 0,
+            offset.max(0) as u32,
+            limit.max(0).max(200) as u32,
+        )
+    } else {
+        handle.engine.search(query_str, offset.max(0) as u32, limit.max(0).max(200) as u32)
+    };
     let count = result.hits.len();
     let mut c_items: Vec<SynsoFileItem> = result
         .hits

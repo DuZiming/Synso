@@ -18,6 +18,10 @@ class FileModel : public QAbstractListModel {
     // mapping). Writing either property reloads.
     Q_PROPERTY(int sortKey READ sortKey WRITE setSortKey NOTIFY sortKeyChanged)
     Q_PROPERTY(bool sortDesc READ sortDesc WRITE setSortDesc NOTIFY sortDescChanged)
+    // Sort axis for SEARCH mode: -1 = relevance (default), 0..3 as above.
+    // Entering a new search resets to relevance (B2 §10).
+    Q_PROPERTY(int searchSortKey READ searchSortKey WRITE setSearchSortKey NOTIFY searchSortKeyChanged)
+    Q_PROPERTY(bool searchSortDesc READ searchSortDesc WRITE setSearchSortDesc NOTIFY searchSortDescChanged)
 
 public:
     enum Roles {
@@ -44,6 +48,10 @@ public:
     void setSortKey(int key);
     bool sortDesc() const { return m_sortDesc; }
     void setSortDesc(bool desc);
+    int searchSortKey() const { return m_searchSortKey; }
+    void setSearchSortKey(int key);
+    bool searchSortDesc() const { return m_searchSortDesc; }
+    void setSearchSortDesc(bool desc);
 
     // Detail data for the right panel (current selection)
     Q_INVOKABLE QVariant detailData(int row, const QString& role);
@@ -55,6 +63,8 @@ signals:
     void searchModeChanged();
     void sortKeyChanged();
     void sortDescChanged();
+    void searchSortKeyChanged();
+    void searchSortDescChanged();
 
 private:
     void reload();
@@ -65,6 +75,8 @@ private:
     QString m_query;
     int m_sortKey = 1; // Path
     bool m_sortDesc = false;
+    int m_searchSortKey = -1; // relevance
+    bool m_searchSortDesc = false;
     qint64 m_total = 0;
 
     // Batch cache (200 rows per FFI call)
