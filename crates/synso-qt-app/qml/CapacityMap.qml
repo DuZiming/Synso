@@ -89,7 +89,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 36
             radius: 10
-            color: Qt.rgba(1, 1, 1, 0.72)
+            color: Qt.rgba(1, 1, 1, 0.78)
             border.color: "#e0e0e0"
 
             RowLayout {
@@ -180,7 +180,7 @@ Rectangle {
                 Layout.preferredWidth: 200
                 Layout.fillHeight: true
                 radius: 14
-                color: Qt.rgba(1, 1, 1, 0.72)
+                color: Qt.rgba(1, 1, 1, 0.78)
                 border.color: "#e0e0e0"
                 visible: treeData !== null
 
@@ -487,6 +487,12 @@ Rectangle {
                                     height: 42
                                     radius: 8
                                     color: ma2.containsMouse ? "#f0f0f0" : "transparent"
+                                    border.width: ma2.containsMouse ? 1 : 0
+                                    border.color: "#2e8a76"
+                                    transform: Translate {
+                                        y: ma2.containsMouse ? -2 : 0
+                                        Behavior on y { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                    }
 
                                     Column {
                                         anchors.fill: parent
@@ -503,6 +509,7 @@ Rectangle {
                                             Text {
                                                 text: formatBytes(modelData.bytes)
                                                 font.pixelSize: 10; color: "#59626d"
+                                                font.features: ({ "tnum": 1 })
                                             }
                                         }
                                         // Bar

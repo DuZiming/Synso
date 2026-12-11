@@ -8,7 +8,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     radius: 14
-    color: Qt.rgba(1, 1, 1, 0.75)
+    color: Qt.rgba(1, 1, 1, 0.78)
     border.color: "#e0e0e0"
     border.width: 1
 

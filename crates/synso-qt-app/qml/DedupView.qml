@@ -9,7 +9,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     radius: 14
-    color: Qt.rgba(1, 1, 1, 0.85)
+    color: Qt.rgba(1, 1, 1, 0.78)
     clip: true
 
     ColumnLayout {
@@ -61,9 +61,16 @@ Rectangle {
                 height: expanded ? groupHeader.height + memberList.height + 8 : groupHeader.height
                 radius: 9
                 color: expanded ? Qt.rgba(1, 1, 1, 0.9) : "#f8f9fa"
-                border.color: expanded ? "#2e8a76" : "#e8e8e8"
+                border.color: expanded || cardHover.hovered ? "#2e8a76" : "#e8e8e8"
                 border.width: expanded ? 1 : 1
                 clip: true
+
+                // Hover lift (B2 §4: the card picks up 2px)
+                HoverHandler { id: cardHover }
+                transform: Translate {
+                    y: cardHover.hovered && !expanded ? -2 : 0
+                    Behavior on y { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                }
 
                 // ── Group header ──
                 RowLayout {
@@ -88,6 +95,7 @@ Rectangle {
                     Text {
                         text: groupCount + " 份"
                         font.pixelSize: 12; font.bold: true
+                        font.features: ({ "tnum": 1 })
                     }
                     Text {
                         text: groupSizeText ? "每份 " + groupSizeText : ""
@@ -102,6 +110,7 @@ Rectangle {
                             anchors.centerIn: parent
                             text: "浪费 " + groupWastedText
                             font.pixelSize: 10; color: "#c9825f"; font.bold: true
+                            font.features: ({ "tnum": 1 })
                         }
                     }
                     Item { Layout.fillWidth: true }
@@ -155,6 +164,7 @@ Rectangle {
                                         ? Qt.formatDateTime(new Date(modelData.mtime * 1000), "yyyy-MM-dd hh:mm")
                                         : "—"
                                     font.pixelSize: 10; color: "#8b95a0"
+                                    font.features: ({ "tnum": 1 })
                                     Layout.preferredWidth: 90
                                 }
                                 Text {
@@ -165,6 +175,7 @@ Rectangle {
                                         return (s/1073741824).toFixed(1) + " GB";
                                     }
                                     font.pixelSize: 10; color: "#59626d"
+                                    font.features: ({ "tnum": 1 })
                                     Layout.preferredWidth: 62
                                     horizontalAlignment: Text.AlignRight
                                 }
@@ -203,6 +214,7 @@ Rectangle {
                         ? "已选 " + dedupModel.checkedCount + " 个文件待删 · 预计回收 "
                           + dedupModel.checkedBytesText
                         : "展开分组,勾选要删除的文件"
+                    font.features: ({ "tnum": 1 })
                     font.pixelSize: 10
                     color: dedupModel.checkedCount > 0 ? "#c9825f" : "#8b95a0"
                 }

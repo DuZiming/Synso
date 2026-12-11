@@ -187,6 +187,8 @@ Window {
                         Text {
                             text: mtimeText || ""
                             font.pixelSize: 9; color: "#8b95a0"
+                            font.features: ({ "tnum": 1 })
+                            horizontalAlignment: Text.AlignRight
                             Layout.preferredWidth: 80
                         }
                     }

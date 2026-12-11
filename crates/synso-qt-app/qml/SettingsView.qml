@@ -12,7 +12,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     radius: 14
-    color: Qt.rgba(1, 1, 1, 0.85)
+    color: Qt.rgba(1, 1, 1, 0.78)
 
     // The full Settings object as loaded; edits mutate this copy.
     property var settings: null

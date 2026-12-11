@@ -8,7 +8,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     radius: 14
-    color: Qt.rgba(1, 1, 1, 0.85)
+    color: Qt.rgba(1, 1, 1, 0.78)
     clip: true
 
     // Expose the ListView's currentIndex for DetailPanel
@@ -154,6 +154,14 @@ Rectangle {
                 height: 30
                 color: ListView.isCurrentItem ? "#e8f5f0" : "transparent"
 
+                // Selection's celadon left bar (B2 §4)
+                Rectangle {
+                    visible: ListView.isCurrentItem
+                    width: 3; height: parent.height - 6
+                    y: 3
+                    color: "#2e8a76"
+                }
+
                 Rectangle {
                     anchors.fill: parent
                     color: "#f0f0f0"
@@ -174,11 +182,15 @@ Rectangle {
                     Text {
                         text: sizeText || ""
                         font.pixelSize: 11; color: "#59626d"
+                        font.features: ({ "tnum": 1 })
+                        horizontalAlignment: Text.AlignRight
                         Layout.preferredWidth: 65
                     }
                     Text {
                         text: mtimeText || ""
                         font.pixelSize: 11; color: "#8b95a0"
+                        font.features: ({ "tnum": 1 })
+                        horizontalAlignment: Text.AlignRight
                         Layout.preferredWidth: 95
                     }
                 }

@@ -10,7 +10,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     radius: 11
-    color: Qt.rgba(1, 1, 1, 0.7)
+    color: Qt.rgba(1, 1, 1, 0.78)
     border.color: "#e0e0e0"
     border.width: 1
 
@@ -153,10 +153,12 @@ Rectangle {
         Text {
             text: "索引 " + (bridge.totalFiles || 0)
             font.pixelSize: 10; color: "#7d8792"
+            font.features: ({ "tnum": 1 })
         }
         Text {
             text: "库容量 " + (bridge.totalBytesText || "—")
             font.pixelSize: 10; color: "#7d8792"
+            font.features: ({ "tnum": 1 })
         }
         Text {
             text: "hash " + (bridge.hashPercentText || "—")
