@@ -27,18 +27,7 @@ void DedupModel::reload() {
     auto* bridge = EngineBridge::instance();
     if (!bridge) return;
 
-    // For now, only content-dedup (type 0) has backend support;
-    // same-name types are future work (query-time GROUP BY in engine).
-    if (m_dedupType != 0) {
-        beginResetModel();
-        m_groups.clear();
-        m_total = 0;
-        endResetModel();
-        emit totalCountChanged();
-        return;
-    }
-
-    char* json = synso_dedup_groups(bridge->handle(), 0, 50);
+    char* json = synso_dedup_groups(bridge->handle(), m_dedupType, 0, 100);
     if (!json) return;
 
     parseJson(QByteArray(json));
@@ -58,12 +47,17 @@ void DedupModel::parseJson(const QByteArray& json) {
         auto go = g.toObject();
         auto members = go["members"].toArray();
         int count = members.size();
+        // Content groups carry a per-copy size (wasted = size*(n-1));
+        // name groups only the waste figure itself.
         qint64 size = go["size"].toInteger();
-        qint64 wasted = size * (count - 1);
+        qint64 wasted = go.contains("wasted")
+                            ? go["wasted"].toInteger()
+                            : size * (count > 0 ? count - 1 : 0);
 
         Group grp;
         grp.hash = go["hash"].toInteger();
-        grp.sizeText = fmtBytes(size);
+        grp.name = go["name"].toString();
+        grp.sizeText = size > 0 ? fmtBytes(size) : QString();
         grp.memberCount = count;
         grp.wastedText = fmtBytes(wasted);
         grp.members = members;
@@ -85,6 +79,8 @@ QVariant DedupModel::data(const QModelIndex& index, int role) const {
     switch (role) {
     case GroupHashRole:
         return QString::number(g.hash, 16);
+    case GroupNameRole:
+        return g.name;
     case GroupSizeTextRole:
         return g.sizeText;
     case GroupCountRole:
@@ -108,6 +104,7 @@ void DedupModel::toggleExpanded(int row) {
 QHash<int, QByteArray> DedupModel::roleNames() const {
     return {
         {GroupHashRole, "groupHash"},
+        {GroupNameRole, "groupName"},
         {GroupSizeTextRole, "groupSizeText"},
         {GroupCountRole, "groupCount"},
         {GroupWastedRole, "groupWastedText"},

@@ -77,16 +77,20 @@ Rectangle {
                         font.pixelSize: 12; color: "#8b95a0"
                     }
                     Text {
-                        text: "#" + (groupHash || "").substring(0, 8)
-                        font.pixelSize: 11; color: "#8b95a0"
-                        font.family: "Consolas"
+                        text: groupName ? groupName : "#" + (groupHash || "").substring(0, 8)
+                        font.pixelSize: groupName ? 12 : 11
+                        font.bold: !!groupName
+                        color: groupName ? "#2b323c" : "#8b95a0"
+                        font.family: groupName ? "" : "Consolas"
+                        elide: Text.ElideMiddle
+                        Layout.maximumWidth: 220
                     }
                     Text {
                         text: groupCount + " 份"
                         font.pixelSize: 12; font.bold: true
                     }
                     Text {
-                        text: "每份 " + groupSizeText
+                        text: groupSizeText ? "每份 " + groupSizeText : ""
                         font.pixelSize: 11; color: "#59626d"
                     }
                     Rectangle {

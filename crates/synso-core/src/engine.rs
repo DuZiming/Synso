@@ -213,6 +213,52 @@ pub struct VolumeOverlay {
     pub unindexed_bytes: u64,
 }
 
+/// The two same-name duplicate lenses (the UI spec §7): both are
+/// query-time passes; see [`Engine::name_groups`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameGroupKind {
+    /// Identical full names (case-folded) in two or more places.
+    SameNameSameExt,
+    /// Identical stems (name minus its last extension) holding two or
+    /// more DISTINCT extensions.
+    SameNameAnyExt,
+}
+
+/// One same-name group: the shared key plus fully materialized members.
+#[derive(Debug, Clone)]
+pub struct NameGroup {
+    /// The shared key — full name or stem, original spelling of the
+    /// first member.
+    pub name: String,
+    /// `Σ size − max(size)`: what deleting every copy but the biggest
+    /// would reclaim.
+    pub wasted: u64,
+    pub members: Vec<crate::query::Hit>,
+}
+
+/// One page of [`NameGroup`]s plus the qualifying-group total.
+#[derive(Debug, Clone)]
+pub struct NameGroupPage {
+    pub total: u64,
+    pub groups: Vec<NameGroup>,
+}
+
+/// The stem of `name`: everything before the LAST `.` when that dot is
+/// not the name's first character (a leading dot is the hidden-file
+/// marker, not an extension split). Extension-less names are their own
+/// stems.
+fn split_stem(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(0) | None => name,
+        Some(i) => &name[..i],
+    }
+}
+
+/// [`split_stem`] lowercased — the AnyExt grouping key.
+fn stem_lower(name: &str) -> String {
+    split_stem(name).to_lowercase()
+}
+
 /// Facade owning the store and the hot index (see module docs). `Engine`
 /// is `Send + Sync`, so the app layer can hold it in an `Arc`.
 pub struct Engine {
@@ -992,6 +1038,75 @@ impl Engine {
             groups: page,
             total_alive,
         }
+    }
+
+    // ------------- wave-1 pages · Task 2: same-name groups ---------------
+
+    /// The two same-name duplicate lenses (the UI spec §7): both are
+    /// QUERY-TIME passes over the hot index — no hashing, no pipeline,
+    /// always current with the index.
+    pub fn name_groups(&self, kind: NameGroupKind, offset: u32, limit: u32) -> NameGroupPage {
+        let limit = limit.clamp(1, 100) as usize;
+        let hot = read_unpoisoned(&self.hot);
+        if !hot.is_warm() {
+            return NameGroupPage { total: 0, groups: Vec::new() };
+        }
+        // One pass over the arena: key (lowercased full name or stem) ->
+        // member slots. Only file entries — a directory name "foo" and a
+        // file "foo.txt" are never the same group.
+        let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+        for slot in 0..hot.slot_count() {
+            if hot.is_dir_entry(slot) {
+                continue;
+            }
+            let lower = hot.name_lower(slot).to_string();
+            let key = match kind {
+                NameGroupKind::SameNameSameExt => lower,
+                NameGroupKind::SameNameAnyExt => stem_lower(&lower),
+            };
+            by_key.entry(key).or_default().push(slot);
+        }
+        // Qualifying groups only: full-name collisions need ≥2 members;
+        // stem groups need ≥2 DISTINCT extensions (a stem copied twice as
+        // the same extension is the other lens's business).
+        let mut candidates: Vec<(u64, Vec<usize>)> = by_key
+            .into_iter()
+            .filter(|(_, slots)| match kind {
+                NameGroupKind::SameNameSameExt => slots.len() >= 2,
+                NameGroupKind::SameNameAnyExt => {
+                    let mut exts: Vec<i64> =
+                        slots.iter().map(|&s| hot.ext_id(s)).collect();
+                    exts.sort_unstable();
+                    exts.dedup();
+                    exts.len() >= 2
+                }
+            })
+            .map(|(_, slots)| {
+                let total: u64 = slots.iter().map(|&s| hot.size(s)).sum();
+                let biggest = slots.iter().map(|&s| hot.size(s)).max().unwrap_or(0);
+                (total.saturating_sub(biggest), slots)
+            })
+            .collect();
+        // Waste-descending: the page shows the most valuable group first.
+        candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let total = candidates.len() as u64;
+        let groups = candidates
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit)
+            .map(|(wasted, slots)| {
+                let first = hot.name_original(slots[0]).to_string();
+                NameGroup {
+                    name: match kind {
+                        NameGroupKind::SameNameSameExt => first,
+                        NameGroupKind::SameNameAnyExt => split_stem(&first).to_string(),
+                    },
+                    wasted,
+                    members: slots.iter().map(|&s| query::hit_of(&hot, s)).collect(),
+                }
+            })
+            .collect();
+        NameGroupPage { total, groups }
     }
 
     /// The absolute disk path of an index-relative path (root segment
@@ -3354,6 +3469,108 @@ mod tests {
             dir_names,
             vec!["fixture".to_string()],
             "docs and its subtree dirs rows are gone"
+        );
+    }
+
+    // ------------- wave-1 pages · Task 2: same-name groups ---------------
+
+    /// The same-name fixture: two `a.txt` copies of different sizes, a
+    /// `b.jpg`/`b.png` stem pair, and a lone `c.txt`.
+    fn name_fixture(base: &Path) -> PathBuf {
+        let root = base.join("fixture");
+        fs::create_dir_all(root.join("d1")).unwrap();
+        fs::create_dir_all(root.join("d2")).unwrap();
+        fs::write(root.join("d1").join("a.txt"), vec![0u8; 100]).unwrap();
+        fs::write(root.join("d2").join("a.txt"), vec![0u8; 300]).unwrap();
+        fs::write(root.join("b.jpg"), vec![0u8; 50]).unwrap();
+        fs::write(root.join("b.png"), vec![0u8; 70]).unwrap();
+        fs::write(root.join("c.txt"), vec![0u8; 10]).unwrap();
+        root
+    }
+
+    #[test]
+    fn name_groups_same_name_same_ext() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = name_fixture(tmp.path());
+
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        wait_scan_finished(&rx);
+        wait_warm(&engine);
+
+        let page = engine.name_groups(NameGroupKind::SameNameSameExt, 0, 50);
+        assert_eq!(page.total, 1, "only a.txt appears under one full name twice");
+        assert_eq!(page.groups.len(), 1);
+        let g = &page.groups[0];
+        assert_eq!(g.name.to_lowercase(), "a.txt");
+        assert_eq!(g.members.len(), 2);
+        assert_eq!(g.wasted, 100, "sum(400) minus the biggest copy(300)");
+        assert!(
+            g.members.iter().all(|m| m.name == "a.txt"),
+            "members carry full hits"
+        );
+
+        // Paging past the end: empty page, total intact.
+        let page2 = engine.name_groups(NameGroupKind::SameNameSameExt, 1, 50);
+        assert_eq!(page2.total, 1);
+        assert!(page2.groups.is_empty());
+    }
+
+    #[test]
+    fn name_groups_same_name_any_ext() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = name_fixture(tmp.path());
+
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        wait_scan_finished(&rx);
+        wait_warm(&engine);
+
+        let page = engine.name_groups(NameGroupKind::SameNameAnyExt, 0, 50);
+        assert_eq!(
+            page.total, 1,
+            "stem 'b' holds two distinct extensions; stem 'a' has only txt"
+        );
+        assert_eq!(page.groups.len(), 1);
+        let g = &page.groups[0];
+        assert_eq!(g.name.to_lowercase(), "b");
+        assert_eq!(g.members.len(), 2);
+        assert_eq!(g.wasted, 50, "sum(120) minus the biggest copy(70)");
+    }
+
+    #[test]
+    fn name_groups_empty_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = tmp.path().join("fixture");
+        fs::create_dir_all(&root).unwrap();
+
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        wait_scan_finished(&rx);
+        wait_warm(&engine);
+
+        for kind in [NameGroupKind::SameNameSameExt, NameGroupKind::SameNameAnyExt] {
+            let page = engine.name_groups(kind, 0, 50);
+            assert_eq!(page.total, 0);
+            assert!(page.groups.is_empty());
+        }
+    }
+
+    #[test]
+    fn stem_lower_rules() {
+        assert_eq!(stem_lower("a.txt"), "a");
+        assert_eq!(stem_lower("archive.tar.gz"), "archive.tar");
+        assert_eq!(stem_lower("noext"), "noext");
+        assert_eq!(
+            stem_lower(".gitignore"),
+            ".gitignore",
+            "a leading dot is the hidden-file marker, not an extension split"
         );
     }
 

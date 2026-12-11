@@ -74,8 +74,12 @@ char* synso_capacity_tree(SynsoEngineHandle* handle,
                             const char* root_path, int32_t depth);
 
 // ── Dedup groups ──
+// dedup_type: 0=content-identical (hash pipeline; carries hash+size),
+// 1=same name same extension, 2=same stem distinct extensions (both
+// query-time; carry name). All groups carry wasted + members
+// {id,name,path(dir),size,mtime}. Free with synso_free_string.
 
-char* synso_dedup_groups(SynsoEngineHandle* handle,
+char* synso_dedup_groups(SynsoEngineHandle* handle, int32_t dedup_type,
                            int32_t offset, int32_t limit);
 
 // ── Scan / dedup control ──

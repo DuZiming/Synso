@@ -405,46 +405,99 @@ fn size_node_to_json(node: &synso_core::SizeNode) -> String {
 
 // ── Dedup groups (for the dedup view) ──
 
+/// One JSON group row's head (`hash` or `name` + `wasted`), shared by all
+/// three dedup lenses.
+fn dedup_group_json_head(hash: Option<u64>, name: Option<&str>, wasted: u64, size: Option<u64>) -> String {
+    let mut s = String::from("{");
+    if let Some(h) = hash {
+        s.push_str(&format!("\"hash\":{h},"));
+    }
+    if let Some(n) = name {
+        s.push_str(&format!("\"name\":\"{}\",", escape_json(n)));
+    }
+    if let Some(sz) = size {
+        s.push_str(&format!("\"size\":{sz},"));
+    }
+    s.push_str(&format!("\"wasted\":{wasted},\"members\":["));
+    s
+}
+
 #[no_mangle]
 pub extern "C" fn synso_dedup_groups(
     handle: *mut EngineHandle,
+    dedup_type: i32,
     offset: i32,
     limit: i32,
 ) -> *mut c_char {
+    use synso_core::{DedupPage, Hit, NameGroupKind, NameGroupPage};
+
     if handle.is_null() {
         return std::ptr::null_mut();
     }
-    let handle = unsafe { &*handle };
-    let page = handle.engine.dedup_groups(offset.max(0) as u32, limit.max(1).max(100) as u32);
+    let name_page: Option<NameGroupPage> = match dedup_type {
+        1 | 2 => {
+            let kind = if dedup_type == 1 { NameGroupKind::SameNameSameExt } else { NameGroupKind::SameNameAnyExt };
+            Some(
+                unsafe { &*handle }.engine.name_groups(kind, offset.max(0) as u32, limit.max(1).max(100) as u32),
+            )
+        }
+        _ => None,
+    };
+    let content_page: Option<DedupPage> = if dedup_type == 0 {
+        Some(unsafe { &*handle }.engine.dedup_groups(offset.max(0) as u32, limit.max(1).max(100) as u32))
+    } else {
+        None
+    };
 
-    // Serialize as JSON: {"total": N, "groups": [...]}
-    let mut s = String::from("{\"total\":");
-    s.push_str(&page.total_alive.to_string());
-    s.push_str(",\"groups\":[");
+    // Serialize as JSON: {"total": N, "groups": [...]} — content groups
+    // carry hash+size (wasted = size*(count-1)); name groups carry
+    // name+wasted. Members are identical in shape:
+    // {id,name,path(dir),size,mtime}.
+    let total = name_page.as_ref().map(|p| p.total).or(content_page.as_ref().map(|p| p.total_alive as u64)).unwrap_or(0);
+    let mut s = format!("{{\"total\":{total},\"groups\":[");
 
-    for (gi, group) in page.groups.iter().enumerate() {
-        if gi > 0 {
+    let mut push_member = |s: &mut String, first: &mut bool, hit: &Hit| {
+        if !*first {
             s.push(',');
         }
+        *first = false;
+        let dir = hit.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
         s.push_str(&format!(
-            "{{\"hash\":{},\"size\":{},\"members\":[",
-            group.hash, group.size
+            "{{\"id\":{},\"name\":\"{}\",\"path\":\"{}\",\"size\":{},\"mtime\":{}}}",
+            hit.id,
+            escape_json(&hit.name),
+            escape_json(dir),
+            hit.size,
+            hit.mtime
         ));
-        for (mi, hit) in group.members.iter().enumerate() {
-            if mi > 0 {
+    };
+
+    if let Some(page) = &name_page {
+        for (gi, group) in page.groups.iter().enumerate() {
+            if gi > 0 {
                 s.push(',');
             }
-            let dir = hit.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            s.push_str(&format!(
-                "{{\"id\":{},\"name\":\"{}\",\"path\":\"{}\",\"size\":{},\"mtime\":{}}}",
-                hit.id,
-                hit.name.replace('\\', "\\\\").replace('"', "\\\""),
-                dir.replace('\\', "\\\\").replace('"', "\\\""),
-                hit.size,
-                hit.mtime
-            ));
+            s.push_str(&dedup_group_json_head(None, Some(&group.name), group.wasted, None));
+            let mut first = true;
+            for m in &group.members {
+                push_member(&mut s, &mut first, m);
+            }
+            s.push_str("]}");
         }
-        s.push_str("]}");
+    }
+    if let Some(page) = &content_page {
+        for (gi, group) in page.groups.iter().enumerate() {
+            if gi > 0 {
+                s.push(',');
+            }
+            let wasted = group.size * group.members.len().saturating_sub(1) as u64;
+            s.push_str(&dedup_group_json_head(Some(group.hash), None, wasted, Some(group.size)));
+            let mut first = true;
+            for m in &group.members {
+                push_member(&mut s, &mut first, m);
+            }
+            s.push_str("]}");
+        }
     }
     s.push_str("]}");
 

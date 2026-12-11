@@ -89,7 +89,7 @@ pub use dedup::{DedupPage, DedupState, DupeGroup};
 /// (`Task 13` facade ruling): a thin re-export of
 /// [`crate::volumes::fixed_volumes`].
 pub use dimensions::FileDetail;
-pub use engine::{DedupPhase, Engine, EngineEvent, EngineOptions, EngineStats, LibraryStats, VolumeOverlay};
+pub use engine::{DedupPhase, Engine, EngineEvent, EngineOptions, EngineStats, LibraryStats, NameGroup, NameGroupKind, NameGroupPage, VolumeOverlay};
 pub use hotindex::HotIndex;
 pub use model::{FileId, ParsedQuery};
 pub use pinyin::pinyin_keys;

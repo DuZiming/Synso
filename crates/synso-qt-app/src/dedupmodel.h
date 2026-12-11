@@ -15,6 +15,7 @@ class DedupModel : public QAbstractListModel {
 public:
     enum Roles {
         GroupHashRole = Qt::UserRole + 1,
+        GroupNameRole,     // same-name types; empty for content groups
         GroupSizeTextRole,
         GroupCountRole,
         GroupWastedRole,
@@ -42,6 +43,7 @@ signals:
 private:
     struct Group {
         qint64 hash;
+        QString name;       // same-name group key; empty for content groups
         QString sizeText;
         int memberCount;
         QString wastedText;

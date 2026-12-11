@@ -311,4 +311,57 @@ mod tests {
 
         synso_engine_close(handle);
     }
+
+    // ---- Task 2: same-name dedup types over the FFI ----
+
+    #[test]
+    fn test_dedup_groups_name_types() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("names.db");
+        let root = tmp.path().join("fixture");
+        std::fs::create_dir_all(root.join("d1")).unwrap();
+        std::fs::create_dir_all(root.join("d2")).unwrap();
+        std::fs::write(root.join("d1").join("a.txt"), vec![0u8; 100]).unwrap();
+        std::fs::write(root.join("d2").join("a.txt"), vec![0u8; 300]).unwrap();
+        std::fs::write(root.join("b.jpg"), vec![0u8; 50]).unwrap();
+        std::fs::write(root.join("b.png"), vec![0u8; 70]).unwrap();
+
+        let handle = open_handle_with_root(&db_path, &root);
+        unsafe { &*handle }.engine.start_full_scan();
+        wait_files(handle, 4);
+
+        // Type 1 (same name, same ext): one a.txt group, "name" and
+        // "wasted" present, "hash" absent.
+        let v: serde_json::Value =
+            serde_json::from_str(&take_json(synso_dedup_groups(handle, 1, 0, 50))).unwrap();
+        assert_eq!(v["total"], 1);
+        let g = &v["groups"][0];
+        assert_eq!(g["name"], "a.txt");
+        assert_eq!(g["wasted"], 100);
+        assert!(g.get("hash").is_none(), "name groups carry no hash");
+        assert_eq!(g["members"].as_array().unwrap().len(), 2);
+
+        // Type 2 (same stem, distinct exts): one "b" group.
+        let v: serde_json::Value =
+            serde_json::from_str(&take_json(synso_dedup_groups(handle, 2, 0, 50))).unwrap();
+        assert_eq!(v["total"], 1);
+        let g = &v["groups"][0];
+        assert_eq!(g["name"], "b");
+        assert_eq!(g["wasted"], 50);
+        assert_eq!(g["members"].as_array().unwrap().len(), 2);
+
+        // Type 0 (content) keeps the hash field and gains "wasted".
+        let v: serde_json::Value =
+            serde_json::from_str(&take_json(synso_dedup_groups(handle, 0, 0, 50))).unwrap();
+        if v["total"].as_u64().unwrap_or(0) > 0 {
+            let g = &v["groups"][0];
+            assert!(g.get("hash").is_some(), "content groups keep the hash");
+            assert!(g.get("name").is_none(), "content groups carry no name");
+            assert!(g.get("wasted").is_some());
+        }
+        // Empty hash pipeline on this fixture: total 0 either way.
+        assert_eq!(v["total"], 0, "no content-dedup run happened");
+
+        synso_engine_close(handle);
+    }
 }
