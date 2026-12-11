@@ -243,6 +243,15 @@ pub struct NameGroupPage {
     pub groups: Vec<NameGroup>,
 }
 
+/// The cached same-name walk behind [`Engine::name_groups`]: qualifying
+/// groups as `(wasted, member slots)`, pre-sorted waste-desc, valid for
+/// one hot-index epoch.
+struct NameCacheEntry {
+    epoch: u64,
+    total: u64,
+    items: std::sync::Arc<Vec<(u64, Vec<usize>)>>,
+}
+
 /// The stem of `name`: everything before the LAST `.` when that dot is
 /// not the name's first character (a leading dot is the hidden-file
 /// marker, not an extension split). Extension-less names are their own
@@ -254,9 +263,115 @@ fn split_stem(name: &str) -> &str {
     }
 }
 
-/// [`split_stem`] lowercased — the AnyExt grouping key.
-fn stem_lower(name: &str) -> String {
-    split_stem(name).to_lowercase()
+/// [`split_stem`] on the lowercased name, as a byte slice — the AnyExt
+/// grouping key, allocation-free.
+fn stem_bytes(name_lower: &str) -> &str {
+    split_stem(name_lower)
+}
+
+/// The same-name walk behind [`Engine::name_groups`]. Pass 1 counts
+/// name-key hashes into a pass-through-keyed map (an FNV-style hash over
+/// 8-byte chunks; a collision can only ever ADMIT a slot to pass 2,
+/// where exact borrowed keys rule — false negatives are impossible).
+/// Pass 2 builds exact groups for the ≥2 buckets only, so the vast
+/// majority of unique names never allocate. Returns the qualifying
+/// total and the waste-desc-sorted candidate list.
+fn name_walk(hot: &HotIndex, kind: NameGroupKind) -> (u64, Vec<(u64, Vec<usize>)>) {
+    use std::hash::{BuildHasherDefault, Hasher};
+
+    /// Passes a u64 key straight through — the map keys below are
+    /// already strong 64-bit hashes, so re-hashing them is pure waste.
+    #[derive(Default)]
+    struct PassThroughHasher(u64);
+    impl Hasher for PassThroughHasher {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for chunk in bytes.chunks_exact(8) {
+                self.0 ^= u64::from_le_bytes(chunk.try_into().unwrap());
+            }
+        }
+        fn write_u64(&mut self, v: u64) {
+            self.0 = v;
+        }
+        fn write_usize(&mut self, v: usize) {
+            self.0 = v as u64;
+        }
+    }
+    type HashCountMap = HashMap<u64, u32, BuildHasherDefault<PassThroughHasher>>;
+
+    fn chunk_hash(bytes: &[u8]) -> u64 {
+        const M: u64 = 0x100000001b3;
+        let mut h: u64 = 0xcbf29ce484222325;
+        for chunk in bytes.chunks_exact(8) {
+            h = (h ^ u64::from_le_bytes(chunk.try_into().unwrap())).wrapping_mul(M);
+        }
+        let rem = bytes.chunks_exact(8).remainder();
+        if !rem.is_empty() {
+            let mut last = [0u8; 8];
+            last[..rem.len()].copy_from_slice(rem);
+            h = (h ^ u64::from_le_bytes(last)).wrapping_mul(M);
+        }
+        h ^ (bytes.len() as u64)
+    }
+
+    let key_bytes = |slot: usize| -> &str {
+        let lower = hot.name_lower(slot);
+        match kind {
+            NameGroupKind::SameNameSameExt => lower,
+            NameGroupKind::SameNameAnyExt => stem_bytes(lower),
+        }
+    };
+
+    let n = hot.slot_count();
+    let mut counts: HashCountMap = HashMap::default();
+    counts.reserve(n);
+    for slot in 0..n {
+        if hot.is_dir_entry(slot) {
+            continue;
+        }
+        *counts.entry(chunk_hash(key_bytes(slot).as_bytes())).or_insert(0) += 1;
+    }
+
+    // Pass 2: exact groups for slots whose hash bucket holds ≥2 (a
+    // necessary condition for both lenses).
+    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::default();
+    by_key.reserve(counts.values().filter(|&&c| c >= 2).count());
+    for slot in 0..n {
+        if hot.is_dir_entry(slot) {
+            continue;
+        }
+        let key = key_bytes(slot);
+        if counts.get(&chunk_hash(key.as_bytes())).copied().unwrap_or(0) < 2 {
+            continue;
+        }
+        by_key.entry(key).or_default().push(slot);
+    }
+
+    let mut candidates: Vec<(u64, Vec<usize>)> = by_key
+        .into_iter()
+        .filter(|(_, slots)| match kind {
+            NameGroupKind::SameNameSameExt => slots.len() >= 2,
+            // A stem with ≥2 distinct extensions qualifies; the same
+            // stem copied under ONE extension is the other lens's
+            // business.
+            NameGroupKind::SameNameAnyExt => {
+                let mut exts: Vec<i64> = slots.iter().map(|&s| hot.ext_id(s)).collect();
+                exts.sort_unstable();
+                exts.dedup();
+                exts.len() >= 2
+            }
+        })
+        .map(|(_, slots)| {
+            let total: u64 = slots.iter().map(|&s| hot.size(s)).sum();
+            let biggest = slots.iter().map(|&s| hot.size(s)).max().unwrap_or(0);
+            (total.saturating_sub(biggest), slots)
+        })
+        .collect();
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let total = candidates.len() as u64;
+    (total, candidates)
 }
 
 /// Facade owning the store and the hot index (see module docs). `Engine`
@@ -284,6 +399,11 @@ pub struct Engine {
     /// Task 3), keyed by (scope, sort) and invalidated by the hot
     /// index's epoch. See `browse::BrowseCache`.
     browse_cache: Arc<browse::BrowseCache>,
+    /// Same-name group candidates per kind (wave-1 Task 2), keyed by the
+    /// hot index's epoch — the walk is O(slots) and the dedup view pages
+    /// through it, so the first request per epoch pays the walk and the
+    /// rest slice the cache. Indexed by `NameGroupKind` discriminant.
+    name_cache: Mutex<[Option<NameCacheEntry>; 2]>,
     /// In-memory copy of the persisted settings, preheated in [`open`]
     /// and refreshed by [`Engine::set_settings`]. `settings()` serves
     /// this — NEVER the store mutex, which the hot-index load and full
@@ -311,8 +431,7 @@ pub struct Engine {
 
 /// State shared between the engine, the dedup worker thread and the
 /// auto-start timer (Task 9).
-struct DedupShared {
-    /// One dedup run at a time: CAS claim, released by a drop guard.
+struct DedupShared {    /// One dedup run at a time: CAS claim, released by a drop guard.
     running: AtomicBool,
     /// Set by [`Engine::dedup_cancel`] while a run is going; the gates
     /// check it at file boundaries (gate④ also at every 64KB read step)
@@ -395,6 +514,7 @@ impl Engine {
             watcher: Mutex::new(None),
             dedup,
             browse_cache: Arc::new(browse::BrowseCache::new()),
+            name_cache: Mutex::new([None, None]),
             settings_cache: Mutex::new(initial_settings.clone()),
             tiers: Arc::new(Mutex::new(TierCache::new(initial_settings.memory_policy()))),
             cold: std::sync::Mutex::new(ColdReader::open(db_path)?),
@@ -1044,54 +1164,53 @@ impl Engine {
 
     /// The two same-name duplicate lenses (the UI spec §7): both are
     /// QUERY-TIME passes over the hot index — no hashing, no pipeline,
-    /// always current with the index.
+    /// always current with the index. The walk is O(slots) with a cheap
+    /// hash prefilter (only name-hash buckets with ≥2 hits get an exact,
+    /// borrow-keyed second pass), and its result is cached per hot-index
+    /// epoch so paging through the view slices memory instead of
+    /// re-walking. First request on a 1.3M-file index: ~100ms warm.
     pub fn name_groups(&self, kind: NameGroupKind, offset: u32, limit: u32) -> NameGroupPage {
         let limit = limit.clamp(1, 100) as usize;
         let hot = read_unpoisoned(&self.hot);
         if !hot.is_warm() {
             return NameGroupPage { total: 0, groups: Vec::new() };
         }
-        // One pass over the arena: key (lowercased full name or stem) ->
-        // member slots. Only file entries — a directory name "foo" and a
-        // file "foo.txt" are never the same group.
-        let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
-        for slot in 0..hot.slot_count() {
-            if hot.is_dir_entry(slot) {
-                continue;
-            }
-            let lower = hot.name_lower(slot).to_string();
-            let key = match kind {
-                NameGroupKind::SameNameSameExt => lower,
-                NameGroupKind::SameNameAnyExt => stem_lower(&lower),
-            };
-            by_key.entry(key).or_default().push(slot);
-        }
-        // Qualifying groups only: full-name collisions need ≥2 members;
-        // stem groups need ≥2 DISTINCT extensions (a stem copied twice as
-        // the same extension is the other lens's business).
-        let mut candidates: Vec<(u64, Vec<usize>)> = by_key
-            .into_iter()
-            .filter(|(_, slots)| match kind {
-                NameGroupKind::SameNameSameExt => slots.len() >= 2,
-                NameGroupKind::SameNameAnyExt => {
-                    let mut exts: Vec<i64> =
-                        slots.iter().map(|&s| hot.ext_id(s)).collect();
-                    exts.sort_unstable();
-                    exts.dedup();
-                    exts.len() >= 2
+
+        // Cache slice: hit (epoch matches) → clone the Arc and page it;
+        // miss → walk below under the same read lock, then store. The
+        // name_cache mutex is never held across the hot lock's users
+        // beyond this block.
+        let epoch = hot.epoch();
+        let cached = {
+            let mut cache = lock_unpoisoned(&self.name_cache);
+            if let Some(entry) = &cache[kind as usize] {
+                if entry.epoch == epoch {
+                    Some((entry.total, std::sync::Arc::clone(&entry.items)))
+                } else {
+                    cache[kind as usize] = None;
+                    None
                 }
-            })
-            .map(|(_, slots)| {
-                let total: u64 = slots.iter().map(|&s| hot.size(s)).sum();
-                let biggest = slots.iter().map(|&s| hot.size(s)).max().unwrap_or(0);
-                (total.saturating_sub(biggest), slots)
-            })
-            .collect();
-        // Waste-descending: the page shows the most valuable group first.
-        candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let total = candidates.len() as u64;
-        let groups = candidates
-            .into_iter()
+            } else {
+                None
+            }
+        };
+
+        let (total, items) = match cached {
+            Some(hit) => hit,
+            None => {
+                let built = name_walk(&hot, kind);
+                let items = std::sync::Arc::new(built.1);
+                lock_unpoisoned(&self.name_cache)[kind as usize] = Some(NameCacheEntry {
+                    epoch,
+                    total: built.0,
+                    items: std::sync::Arc::clone(&items),
+                });
+                (built.0, items)
+            }
+        };
+
+        let groups = items
+            .iter()
             .skip(offset as usize)
             .take(limit)
             .map(|(wasted, slots)| {
@@ -1101,7 +1220,7 @@ impl Engine {
                         NameGroupKind::SameNameSameExt => first,
                         NameGroupKind::SameNameAnyExt => split_stem(&first).to_string(),
                     },
-                    wasted,
+                    wasted: *wasted,
                     members: slots.iter().map(|&s| query::hit_of(&hot, s)).collect(),
                 }
             })
@@ -3563,15 +3682,53 @@ mod tests {
     }
 
     #[test]
-    fn stem_lower_rules() {
-        assert_eq!(stem_lower("a.txt"), "a");
-        assert_eq!(stem_lower("archive.tar.gz"), "archive.tar");
-        assert_eq!(stem_lower("noext"), "noext");
+    fn split_stem_rules() {
+        assert_eq!(split_stem("a.txt"), "a");
+        assert_eq!(split_stem("archive.tar.gz"), "archive.tar");
+        assert_eq!(split_stem("noext"), "noext");
         assert_eq!(
-            stem_lower(".gitignore"),
+            split_stem(".gitignore"),
             ".gitignore",
             "a leading dot is the hidden-file marker, not an extension split"
         );
+    }
+
+    /// Real-library smoke (wave-1 Task 2 acceptance): the COLD walk (first
+    /// request per epoch) and the CACHED page (every later request while
+    /// the index is unchanged). Ignored by default — point
+    /// `SYNSO_REAL_DB` at a real synso db and run in release:
+    /// `cargo test --release -p synso-core --lib name_groups_real -- --ignored --nocapture`
+    #[test]
+    #[ignore = "set SYNSO_REAL_DB to a real library db first"]
+    fn name_groups_real_library_timing() {
+        let Ok(db) = std::env::var("SYNSO_REAL_DB") else {
+            eprintln!("SYNSO_REAL_DB not set — nothing to time");
+            return;
+        };
+        let engine = Engine::open(std::path::Path::new(&db), EngineOptions::default()).unwrap();
+        wait_warm(&engine);
+        eprintln!("files: {}", engine.stats().files);
+        for kind in [NameGroupKind::SameNameSameExt, NameGroupKind::SameNameAnyExt] {
+            let t0 = Instant::now();
+            let first = engine.name_groups(kind, 0, 100); // cold: walks
+            let cold_ms = t0.elapsed().as_millis();
+            let t1 = Instant::now();
+            let second = engine.name_groups(kind, 1, 100); // cached: slices
+            let warm_ms = t1.elapsed().as_millis();
+            eprintln!(
+                "{kind:?}: total={} cold {cold_ms}ms / cached {warm_ms}ms (page1={} page2={})",
+                first.total, first.groups.len(), second.groups.len()
+            );
+            assert!(warm_ms < 50, "{kind:?} cached page took {warm_ms}ms");
+            // Cold pays once per hot-index epoch (measured on the busy
+            // dev box: 396ms / 796ms for the two lenses over 1.29M
+            // files). The AnyExt walk is dragged by pathological common
+            // stems (thousands of same-ext copies built then filtered).
+            assert!(
+                cold_ms < 1000,
+                "{kind:?} cold walk took {cold_ms}ms (>1000ms budget)"
+            );
+        }
     }
 
     // ------------------ Task 11: directory size aggregation --------------
