@@ -101,6 +101,17 @@ void EngineBridge::freeString(char* s) {
     synso_free_string(s);
 }
 
+QString EngineBridge::capacityTreeJson(const QString& rootPath, int depth) {
+    if (!m_handle) return QString();
+    // capacityTree() returns the C-owned buffer's QByteArray shallow
+    // copy — copy to QString FIRST, then free the C side.
+    char* json = synso_capacity_tree(m_handle, rootPath.toUtf8().constData(), depth);
+    if (!json) return QString();
+    QString result = QString::fromUtf8(json);
+    synso_free_string(json);
+    return result;
+}
+
 void EngineBridge::refreshStats() {
     if (!m_handle) return;
     m_stats = synso_library_stats(m_handle);

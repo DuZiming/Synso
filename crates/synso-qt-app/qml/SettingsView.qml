@@ -38,11 +38,17 @@ Rectangle {
         gearBox.currentIndex = gear === "gentle" ? 0 : (gear === "turbo" ? 2 : 1);
 
         // Checked = included. Persisted empty volumes list = ALL fixed
-        // volumes, rendered as everything checked.
+        // volumes, rendered as everything checked. The checkbox list is
+        // (re)built from the engine's fixed-volume list.
         var included = (root.settings.volumes || []);
-        for (var i = 0; i < volumeChecks.count; i++)
-            volumeChecks.setProperty(i, "checked",
-                                     included.length === 0 || included.indexOf(volumeChecks.get(i).path) >= 0);
+        volumeChecks.clear();
+        for (var v = 0; v < root.volumes.length; v++) {
+            volumeChecks.append({
+                label: root.volumes[v].label,
+                path: root.volumes[v].path,
+                checked: included.length === 0 || included.indexOf(root.volumes[v].path) >= 0
+            });
+        }
 
         exclModel.clear();
         var ex = root.settings.exclusions || [];
@@ -50,8 +56,22 @@ Rectangle {
         statusText.text = "";
     }
 
+    // Page-activation reload (Main.qml calls this when the page becomes
+    // current): the page is created before the engine opens, so the
+    // creation-time load ran against a closed handle.
+    function reloadFromEngine() {
+        loadSettings();
+    }
+
     function saveSettings() {
-        if (!root.settings) return;
+        // Refuse the read-modify-write from an empty base — the engine
+        // is not open yet and serde defaults would wipe every
+        // non-edited persisted field.
+        if (!root.settings || Object.keys(root.settings).length === 0) {
+            statusText.color = "#c9825f";
+            statusText.text = "引擎尚未就绪,请稍候再试";
+            return;
+        }
         var langValues = ["auto", "zh", "en"];
         root.settings.lang = langValues[langBox.currentIndex];
         var gearValues = ["gentle", "standard", "turbo"];
@@ -97,6 +117,17 @@ Rectangle {
     }
 
     Component.onCompleted: loadSettings()
+
+    // The engine's open completes with a statsChanged emission — load
+    // the persisted values the moment they become readable (the
+    // creation-time load ran against a closed handle).
+    Connections {
+        target: bridge
+        function onStatsChanged() {
+            if (!root.settings || Object.keys(root.settings).length === 0)
+                loadSettings();
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent

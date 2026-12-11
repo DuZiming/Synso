@@ -7,8 +7,17 @@ ApplicationWindow {
     width: 1100
     height: 720
     visible: true
-    property string currentPage: "library"  // "library" | "capacity" | "dedup" | "settings"
+    property string currentPage: (typeof startPage !== 'undefined' && startPage !== "")
+        ? startPage : "library"  // "library" | "capacity" | "dedup" | "settings"
     title: "Synso — " + (fileModel.totalCount || 0) + " files"
+
+    // Pages are created eagerly (StackLayout) BEFORE the engine opens
+    // (main.cpp defers open 100ms), so pages that fetch engine data
+    // refresh here on activation.
+    onCurrentPageChanged: {
+        if (currentPage === "capacity") capacityView.reload();
+        if (currentPage === "settings") settingsView.reloadFromEngine();
+    }
 
     // ── 光域背景 ──
     Rectangle {
@@ -85,6 +94,7 @@ ApplicationWindow {
 
                 // Capacity map view
                 CapacityMap {
+                    id: capacityView
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                 }
@@ -97,6 +107,7 @@ ApplicationWindow {
 
                 // Settings view
                 SettingsView {
+                    id: settingsView
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                 }

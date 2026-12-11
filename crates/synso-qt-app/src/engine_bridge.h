@@ -54,6 +54,10 @@ public:
     QByteArray capacityTree(const QString& rootPath, int depth);
     void freeString(char* s);
 
+    // QML-invokable capacity tree: an owned QString copy (the C string
+    // is freed inside) — QByteArray returns don't parse as JSON in QML.
+    Q_INVOKABLE QString capacityTreeJson(const QString& rootPath, int depth);
+
     // Stats properties
     qint64 totalFiles() const { return m_stats.files; }
     qint64 totalDirs() const { return m_stats.dirs; }
@@ -85,7 +89,8 @@ public:
     Q_INVOKABLE void quickReveal(qint64 id);
     Q_INVOKABLE void quickCopyPath(qint64 id);
 
-    void refreshStats();
+    // Callable from QML (the status bar's popup + timer refresh).
+    Q_INVOKABLE void refreshStats();
 
 signals:
     void statsChanged();

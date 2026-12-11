@@ -257,6 +257,10 @@ Rectangle {
         onAccepted: {
             var n = dedupModel.checkedCount;
             var m = dedupModel.deleteChecked();
+            if (m < 0) {
+                deleteResult.text = "删除失败:引擎错误;勾选已保留,请重试";
+                return;
+            }
             deleteResult.text = (m === n)
                 ? "已删除 " + m + " 个文件"
                 : "已删除 " + m + " 个;其余 " + (n - m) + " 个已不在磁盘,自动跳过";

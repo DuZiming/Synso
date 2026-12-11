@@ -125,6 +125,12 @@ int DedupModel::deleteChecked() {
     const QList<qint64> ids = m_checked.keys();
     int deleted = bridge->deleteToTrash(ids);
 
+    // An engine error (-1) is NOT success-with-skips: keep the checks
+    // (the user's selection survives a transient failure) and report.
+    if (deleted < 0) {
+        return deleted;
+    }
+
     m_checked.clear();
     emit checkedChanged();
     reload();

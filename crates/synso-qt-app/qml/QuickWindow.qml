@@ -94,14 +94,23 @@ Window {
                         // FileModel; the engine path itself is µs-scale).
                         quickModel.query = text;
                         selectedIndex = -1;
+                        // A cleared query shows the recents — stale
+                        // modifier chips must not outlive it.
+                        if (text.trim() === "") quickWin.parsed = null;
                     }
-                    onAccepted: activate((event.modifiers & Qt.ControlModifier) !== 0)
 
-                    // IME composition (Chinese input): Enter/arrows belong
-                    // to the composer until it ends — the Tauri window's
-                    // isComposing guard. QML exposes it via the input
-                    // method's preedit; Keys only fire post-commit, so
-                    // plain Keys handling is already composition-safe.
+                    // Enter acts ONLY outside IME composition (Chinese
+                    // input: the composer owns Enter until it commits —
+                    // the Tauri window's isComposing guard). Key events
+                    // carry the modifier; accepted() carries nothing.
+                    Keys.onReturnPressed: function(event) {
+                        if (searchInput.inputMethodComposing) return;
+                        activate((event.modifiers & Qt.ControlModifier) !== 0);
+                    }
+                    Keys.onEnterPressed: function(event) {
+                        if (searchInput.inputMethodComposing) return;
+                        activate((event.modifiers & Qt.ControlModifier) !== 0);
+                    }
                     Keys.onDownPressed: move(1)
                     Keys.onUpPressed: move(-1)
                     Keys.onEscapePressed: dismiss()
@@ -203,12 +212,13 @@ Window {
                         onClicked: function(mouse) {
                             if (mouse.button === Qt.RightButton) {
                                 // Right-click selects first, then opens the
-                                // menu clamped inside the window.
+                                // menu at the WINDOW-relative point, clamped.
                                 quickWin.selectedIndex = index;
                                 ctxMenu.hitIndex = index;
+                                var pt = mapToItem(quickWin.contentItem, mouse.x, mouse.y);
                                 quickWin.menu = {
-                                    x: Math.max(0, Math.min(mouse.x + 8, quickWin.width - 190)),
-                                    y: Math.max(0, Math.min(mouse.y + 44, quickWin.height - 130))
+                                    x: Math.max(0, Math.min(pt.x, quickWin.width - 190)),
+                                    y: Math.max(0, Math.min(pt.y, quickWin.height - 130))
                                 };
                             } else {
                                 quickWin.selectedIndex = index;

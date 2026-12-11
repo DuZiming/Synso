@@ -68,7 +68,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
 
@@ -245,11 +245,27 @@ pub struct NameGroupPage {
 
 /// The cached same-name walk behind [`Engine::name_groups`]: qualifying
 /// groups as `(wasted, member slots)`, pre-sorted waste-desc, valid for
-/// one hot-index epoch.
+/// one hot-index epoch (plus the grace window below).
 struct NameCacheEntry {
     epoch: u64,
     total: u64,
     items: std::sync::Arc<Vec<(u64, Vec<usize>)>>,
+    built_at: Instant,
+}
+
+impl NameCacheEntry {
+    /// How long a mismatched-epoch entry keeps serving after its build —
+    /// watcher storms bump the epoch every second (see `browse::
+    /// BrowseCache::GRACE` for the accepted tradeoff: brief ghosts of
+    /// just-deleted rows), so page turns stay cache hits during churn.
+    const GRACE: Duration = Duration::from_millis(1500);
+}
+
+/// The entry's staleness rule (pure; see the `name_cache_grace_window`
+/// test): same epoch always serves; a stale epoch serves for GRACE
+/// after the entry was BUILT, then forces a rebuild.
+fn name_cache_servable(entry_epoch: u64, current_epoch: u64, built_at: Instant, now: Instant) -> bool {
+    entry_epoch == current_epoch || now.duration_since(built_at) < NameCacheEntry::GRACE
 }
 
 /// The stem of `name`: everything before the LAST `.` when that dot is
@@ -1196,22 +1212,23 @@ impl Engine {
             return NameGroupPage { total: 0, groups: Vec::new() };
         }
 
-        // Cache slice: hit (epoch matches) → clone the Arc and page it;
-        // miss → walk below under the same read lock, then store. The
-        // name_cache mutex is never held across the hot lock's users
-        // beyond this block.
+        // Cache slice: hit (epoch matches, or the entry is still inside
+        // its grace window) → clone the Arc and page it; miss → walk
+        // below under the same read lock, then store. The name_cache
+        // mutex is never held across the hot lock's users beyond this
+        // block.
         let epoch = hot.epoch();
         let cached = {
+            let now = Instant::now();
             let mut cache = lock_unpoisoned(&self.name_cache);
-            if let Some(entry) = &cache[kind as usize] {
-                if entry.epoch == epoch {
+            match &cache[kind as usize] {
+                Some(entry) if name_cache_servable(entry.epoch, epoch, entry.built_at, now) => {
                     Some((entry.total, std::sync::Arc::clone(&entry.items)))
-                } else {
+                }
+                _ => {
                     cache[kind as usize] = None;
                     None
                 }
-            } else {
-                None
             }
         };
 
@@ -1224,6 +1241,7 @@ impl Engine {
                     epoch,
                     total: built.0,
                     items: std::sync::Arc::clone(&items),
+                    built_at: Instant::now(),
                 });
                 (built.0, items)
             }
@@ -3711,6 +3729,25 @@ mod tests {
             ".gitignore",
             "a leading dot is the hidden-file marker, not an extension split"
         );
+    }
+
+    /// The name-cache staleness rule: same epoch is always fresh; a
+    /// MISMATCHED epoch stays servable for GRACE after the entry was
+    /// BUILT (watcher storms bump the epoch every second — mirroring
+    /// BrowseCache's documented tradeoff, brief ghosts of just-deleted
+    /// rows included — so paging stays µs-scale during churn).
+    #[test]
+    fn name_cache_grace_window() {
+        use std::time::Duration;
+        let t0 = Instant::now();
+        // Fresh epoch: servable at any age.
+        assert!(name_cache_servable(7, 7, t0, t0 + Duration::from_secs(600)));
+        // Stale epoch inside grace: servable.
+        assert!(name_cache_servable(7, 8, t0, t0 + Duration::from_millis(1_400)));
+        // Stale epoch past grace: rebuild.
+        assert!(!name_cache_servable(7, 8, t0, t0 + Duration::from_secs(2)));
+        // A freshly rebuilt entry on a still-moving epoch: servable again.
+        assert!(name_cache_servable(8, 9, t0 + Duration::from_secs(2), t0 + Duration::from_secs(3)));
     }
 
     // ------------- wave-1 pages · Task 5: sorted search ---------------

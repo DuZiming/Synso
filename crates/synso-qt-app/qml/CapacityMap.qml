@@ -26,11 +26,11 @@ Rectangle {
 
     function loadTree(path) {
         rootPath = path;
-        if (!bridge || !bridge.m_handle) return;
-        var json = bridge.capacityTree(path, 8);
+        if (!bridge) return;
+        // Q_INVOKABLE QString wrapper — an owned copy, nothing to free.
+        var json = bridge.capacityTreeJson(path, 8);
         if (json) {
             treeData = JSON.parse(json);
-            bridge.freeString(json);
             selectedChain = [];
             showUnindexedHint = false;
             rootVolume = null;
@@ -52,6 +52,30 @@ Rectangle {
         });
         // Default: load from a common root (empty = all)
         loadTree("");
+    }
+
+    // The engine's open completes with a statsChanged emission — the
+    // creation-time load ran against a closed handle, so catch that
+    // moment once.
+    Connections {
+        target: bridge
+        function onStatsChanged() {
+            if (!treeData) reload();
+        }
+    }
+
+    // Page-activation reload: Main.qml calls this when the page becomes
+    // current.
+    function reload() {
+        try {
+            volumes = JSON.parse(bridge.volumeListJson());
+        } catch (e) {
+            volumes = [];
+        }
+        volumeBox.model = volumes.map(function(v) {
+            return { label: (v.label || v.path) + " (" + v.path + ")", path: v.path };
+        });
+        loadTree(rootPath);
     }
 
     // Node at the end of selectedChain (or the root when nothing is
@@ -105,8 +129,9 @@ Rectangle {
                     font.pixelSize: 10
                     Layout.preferredWidth: 170
                     textRole: "label"
+                    // model is a plain JS array — index it, don't .get().
                     onActivated: function(index) {
-                        loadTree(model.get(index).path);
+                        loadTree(volumeBox.model[index].path);
                     }
                 }
 
@@ -198,6 +223,7 @@ Rectangle {
                         spacing: 3
 
                         Repeater {
+                            id: pathRepeater
                             model: {
                                 if (!treeData) return [];
                                 var chain = [];
@@ -442,10 +468,11 @@ Rectangle {
                     // Unindexed hint (gray-segment click)
                     Rectangle {
                         Layout.fillWidth: true
-                        height: showUnindexedHint ? 58 : 0
+                        Layout.preferredHeight: root.showUnindexedHint ? 58 : 0
+                        Layout.maximumHeight: root.showUnindexedHint ? 58 : 0
                         radius: 8
                         color: "#fdf0e7"
-                        visible: showUnindexedHint
+                        visible: root.showUnindexedHint
                         clip: true
 
                         Text {

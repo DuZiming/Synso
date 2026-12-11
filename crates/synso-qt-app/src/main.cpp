@@ -49,6 +49,9 @@ int main(int argc, char* argv[]) {
     engine.rootContext()->setContextProperty("dedupModel", &dedupModel);
     engine.rootContext()->setContextProperty("quickModel", &quickModel);
     engine.rootContext()->setContextProperty("dbPath", dbPath);
+    // Deep-link start page for smoke tests (SYNSO_START_PAGE=capacity|dedup|settings).
+    engine.rootContext()->setContextProperty(
+        "startPage", qEnvironmentVariable("SYNSO_START_PAGE"));
 
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed,
