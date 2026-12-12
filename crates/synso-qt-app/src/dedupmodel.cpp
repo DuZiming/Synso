@@ -3,6 +3,7 @@
 #include "synso_ffi.h"
 #include <QJsonDocument>
 #include <QDebug>
+#include <QtConcurrent/QtConcurrentRun>
 
 static QString fmtBytes(qint64 bytes) {
     double s = static_cast<double>(bytes);
@@ -26,12 +27,35 @@ void DedupModel::setDedupType(int type) {
 void DedupModel::reload() {
     auto* bridge = EngineBridge::instance();
     if (!bridge) return;
+    if (m_reloadInFlight) {
+        // A worker is out; remember the request — it chains on landing
+        // (and carries the NEWEST dedupType, read at call time).
+        m_reloadPending = true;
+        return;
+    }
+    m_reloadInFlight = true;
+    emit loadingChanged();
 
-    char* json = synso_dedup_groups(bridge->handle(), m_dedupType, 0, 100);
-    if (!json) return;
-
-    parseJson(QByteArray(json));
-    synso_free_string(json);
+    const int gen = ++m_reloadGeneration;
+    const int type = m_dedupType;
+    SynsoEngineHandle* handle = bridge->handle();
+    (void)QtConcurrent::run([this, gen, type, handle]() {
+        char* json = synso_dedup_groups(handle, type, 0, 100);
+        QByteArray data(json ? json : "");
+        if (json) synso_free_string(json);
+        QMetaObject::invokeMethod(
+            this,
+            [this, gen, data]() {
+                m_reloadInFlight = false;
+                emit loadingChanged();
+                const bool stale = gen != m_reloadGeneration;
+                const bool chain = m_reloadPending;
+                m_reloadPending = false;
+                if (!stale && !data.isEmpty()) parseJson(data);
+                if (chain) reload();  // newest request re-runs immediately
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void DedupModel::parseJson(const QByteArray& json) {

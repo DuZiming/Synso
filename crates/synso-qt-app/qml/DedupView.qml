@@ -12,6 +12,10 @@ Rectangle {
     color: Qt.rgba(1, 1, 1, 0.78)
     clip: true
 
+    // 反馈轮4#10:大组(几百成员)一次性物化导致展开/收起卡顿——
+    // 默认只物化前 50 个,"显示全部"按组放开。键为组名/哈希。
+    property var showAllMap: ({})
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 8
@@ -28,7 +32,8 @@ Rectangle {
                 font.pixelSize: 14; font.bold: true
             }
             Text {
-                text: dedupModel.totalCount + " 组"
+                text: dedupModel.loading ? "加载中…"
+                      : dedupModel.totalCount + " 组"
                 font.pixelSize: 11; color: "#8b95a0"
             }
 
@@ -57,12 +62,24 @@ Rectangle {
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             delegate: Rectangle {
+                id: groupCard
                 width: groupList.width
-                height: expanded ? groupHeader.height + memberList.height + 8 : groupHeader.height
+
+                // 反馈轮4#9:计算式高度——组头固定 44、成员行固定 32,
+                // 不再依赖子项 implicit 高度链(同名组曾整片挤成一条)。
+                readonly property var memberArray: members || []
+                readonly property string groupKey: groupName ? groupName : ("#" + groupHash)
+                readonly property bool full: !!root.showAllMap[groupKey]
+                readonly property int shownCount: full ? memberArray.length
+                                                       : Math.min(memberArray.length, 50)
+                height: expanded
+                        ? 44 + shownCount * 32 + (memberArray.length > shownCount ? 32 : 0) + 4
+                        : 44
+
                 radius: 9
                 color: expanded ? Qt.rgba(1, 1, 1, 0.9) : "#f8f9fa"
                 border.color: expanded || cardHover.hovered ? "#2e8a76" : "#e8e8e8"
-                border.width: expanded ? 1 : 1
+                border.width: 1
                 clip: true
 
                 // Hover lift (B2 §4: the card picks up 2px)
@@ -72,10 +89,11 @@ Rectangle {
                     Behavior on y { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                 }
 
-                // ── Group header ──
+                // ── Group header(固定高 44) ──
                 RowLayout {
                     id: groupHeader
                     anchors { top: parent.top; left: parent.left; right: parent.right }
+                    height: 44
                     anchors.margins: 8
                     spacing: 10
 
@@ -122,18 +140,20 @@ Rectangle {
                 Column {
                     id: memberList
                     property int groupRow: index
-                    anchors { top: groupHeader.bottom; left: parent.left; right: parent.right }
+                    anchors { top: parent.top; left: parent.left; right: parent.right }
+                    anchors.topMargin: 44
                     anchors.leftMargin: 28
                     anchors.rightMargin: 8
                     visible: expanded
-                    spacing: 2
+                    spacing: 0
 
                     Repeater {
-                        model: members || []
+                        model: groupCard.full ? groupCard.memberArray
+                                              : groupCard.memberArray.slice(0, 50)
 
                         Rectangle {
                             width: parent ? parent.width : 400
-                            height: 30
+                            height: 32
                             radius: 5
                             color: memberMa.containsMouse ? "#f0f0f0" : "transparent"
 
@@ -184,6 +204,33 @@ Rectangle {
                                 id: memberMa
                                 anchors.fill: parent
                                 hoverEnabled: true
+                            }
+                        }
+                    }
+
+                    // 截断时的"显示全部"行(反馈轮4#10)
+                    Rectangle {
+                        visible: groupCard.memberArray.length > groupCard.shownCount
+                        width: parent ? parent.width : 400
+                        height: 32
+                        radius: 5
+                        color: moreMa.containsMouse ? "#e8f5f0" : "transparent"
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 34
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "显示全部 " + groupCard.memberArray.length + " 个 ▾"
+                            font.pixelSize: 10; color: "#2e8a76"
+                        }
+                        MouseArea {
+                            id: moreMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                var s = root.showAllMap;
+                                s[groupCard.groupKey] = true;
+                                root.showAllMap = s;
                             }
                         }
                     }

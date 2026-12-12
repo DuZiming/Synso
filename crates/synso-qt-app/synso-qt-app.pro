@@ -1,4 +1,4 @@
-QT += quick quickcontrols2 widgets
+QT += quick quickcontrols2 widgets concurrent
 CONFIG += c++17 release
 
 # Link the Rust FFI static library + Windows system libs it references

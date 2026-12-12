@@ -13,6 +13,12 @@
 // "已选 N 个待删 · 预计回收 X" contract). Checks are keyed by file id
 // and survive reloads/paging; sizes are recorded at check time so the
 // summary stays truthful for ids no longer on the loaded page.
+//
+// reload() is ASYNC (反馈轮4#10): the same-name lens' cold walk is
+// hundreds of ms over a real library — on the GUI thread that froze
+// every page switch, row click and expansion. The FFI call runs on a
+// QtConcurrent worker; results land on the GUI thread via invokeMethod;
+// stale generations are dropped; coalesced pending reloads chain.
 
 class DedupModel : public QAbstractListModel {
     Q_OBJECT
@@ -20,6 +26,7 @@ class DedupModel : public QAbstractListModel {
     Q_PROPERTY(int dedupType READ dedupType WRITE setDedupType NOTIFY dedupTypeChanged)
     Q_PROPERTY(int checkedCount READ checkedCount NOTIFY checkedChanged)
     Q_PROPERTY(QString checkedBytesText READ checkedBytesText NOTIFY checkedChanged)
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
 
 public:
     enum Roles {
@@ -43,6 +50,7 @@ public:
     void setDedupType(int type);
     int checkedCount() const { return m_checked.size(); }
     QString checkedBytesText() const;
+    bool loading() const { return m_reloadInFlight; }
 
     Q_INVOKABLE void toggleExpanded(int row);
     Q_INVOKABLE void reload();
@@ -57,6 +65,7 @@ signals:
     void totalCountChanged();
     void dedupTypeChanged();
     void checkedChanged();
+    void loadingChanged();
 
 private:
     struct Group {
@@ -75,4 +84,7 @@ private:
     qint64 m_total = 0;
     QVector<Group> m_groups;
     QHash<qint64, qint64> m_checked;  // file id -> size at check time
+    int m_reloadGeneration = 0;        // GUI-thread-only counters
+    bool m_reloadInFlight = false;
+    bool m_reloadPending = false;
 };
