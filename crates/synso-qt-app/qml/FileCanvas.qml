@@ -14,6 +14,10 @@ Rectangle {
     // Expose the ListView's currentIndex for DetailPanel
     property alias currentRow: listView.currentIndex
 
+    // 反馈轮5#2:可调列宽(大小/修改时间两列,名称列吃剩余宽度)
+    property real sizeColWidth: 78
+    property real mtimeColWidth: 104
+
     // 反馈轮4#3:启动竞态兜底——若引擎 filesChanged 在列表就绪前错过,
     // 列表会一直空白;延迟两次重拉(引擎慢启动/首开 DB 忙时覆盖)。
     Timer {
@@ -85,11 +89,9 @@ Rectangle {
         Rectangle { height: 1; Layout.fillWidth: true; color: "#e8e8e8" }
 
         // ── Column headers (click to sort) ──
-        // Keys follow the FFI mapping: 0=Name 2=Size 3=Mtime. In search
-        // mode no column is highlighted until one is picked (-1 =
-        // relevance, the per-search default); picking one sorts the FULL
-        // match set server-side. Clicking the active column toggles
-        // direction; a new column starts asc for names, desc otherwise.
+        // 反馈轮5#1:三态循环 不排序(-1) → 升 → 降 → 不排序。默认只有
+        // 修改时间是倒序,其他列都是不排序。搜索模式下 -1 = 相关度。
+        // 反馈轮5#2:大小/修改时间两列可拖左缘调宽。
         RowLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: 26
@@ -99,13 +101,15 @@ Rectangle {
                 id: hdr
                 property string label
                 property int key
-                property int labelWidth: -1
+                property real colWidth: -1
                 readonly property int activeKey: fileModel.searchMode
                     ? fileModel.searchSortKey : fileModel.sortKey
                 readonly property bool activeDesc: fileModel.searchMode
                     ? fileModel.searchSortDesc : fileModel.sortDesc
-                implicitWidth: labelWidth > 0 ? labelWidth : hdrTxt.implicitWidth + arrowTxt.implicitWidth + 22
+                implicitWidth: colWidth > 0 ? colWidth : hdrTxt.implicitWidth + arrowTxt.implicitWidth + 22
                 height: 26
+
+                signal widthDragged(real dx)
 
                 Text {
                     id: hdrTxt
@@ -132,33 +136,61 @@ Rectangle {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         var inSearch = fileModel.searchMode;
-                        if (hdr.activeKey === hdr.key) {
-                            if (inSearch) fileModel.searchSortDesc = !hdr.activeDesc;
-                            else fileModel.sortDesc = !hdr.activeDesc;
-                        } else {
-                            var desc = (hdr.key !== 0); // Name asc, Size/Mtime desc
+                        function set(k, d) {
                             if (inSearch) {
-                                fileModel.searchSortKey = hdr.key;
-                                fileModel.searchSortDesc = desc;
+                                fileModel.searchSortKey = k;
+                                fileModel.searchSortDesc = d;
                             } else {
-                                fileModel.sortKey = hdr.key;
-                                fileModel.sortDesc = desc;
+                                fileModel.sortKey = k;
+                                fileModel.sortDesc = d;
                             }
                         }
+                        if (hdr.activeKey !== hdr.key) {
+                            // 首次点击:名称升序,其他降序
+                            set(hdr.key, hdr.key !== 0);
+                        } else if (!hdr.activeDesc) {
+                            set(hdr.key, true);       // 升 → 降
+                        } else {
+                            set(-1, false);           // 降 → 不排序
+                        }
+                    }
+                }
+                // 左缘拖动调宽条(反馈轮5#2)
+                MouseArea {
+                    visible: hdr.colWidth > 0
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 8
+                    hoverEnabled: true
+                    cursorShape: Qt.SizeHorCursor
+                    property real lastX: 0
+                    onPressed: function(mouse) { lastX = mouse.x; }
+                    onPositionChanged: function(mouse) {
+                        if (!pressed) return;
+                        hdr.widthDragged(mouse.x - lastX);
+                        lastX = mouse.x;
                     }
                 }
             }
 
             SortHeader { label: "文件名"; key: 0; Layout.fillWidth: true }
-            SortHeader { label: "大小"; key: 2; labelWidth: 78 }
-            SortHeader { label: "修改时间"; key: 3; labelWidth: 104 }
+            SortHeader {
+                label: "大小"; key: 2
+                colWidth: root.sizeColWidth
+                onWidthDragged: root.sizeColWidth = Math.max(54, root.sizeColWidth - dx)
+            }
+            SortHeader {
+                label: "修改时间"; key: 3
+                colWidth: root.mtimeColWidth
+                onWidthDragged: root.mtimeColWidth = Math.max(84, root.mtimeColWidth - dx)
+            }
         }
 
-        // ── Virtual-scrolling file list ──
-        // Lazy by design: rowCount is the full count, data() fetches
-        // 200-row windows (ensureCached) as rows become visible; the
-        // cacheBuffer pre-renders ahead so hitting the bottom appends
-        // the next batch without blank rows.
+        // ── Paged file list(反馈轮5#3) ──
+        // 模型只暴露已加载行(每页 200),滚到接近底部自动 loadMore 追加
+        // 下一页;totalCount 仍是全量。ensureCached 的 200 行窗口缓存
+        // 继续按需取数。
         ListView {
             id: listView
             Layout.fillWidth: true
@@ -170,10 +202,24 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
+            onContentYChanged: {
+                if (contentY + height > contentHeight - 320) {
+                    fileModel.loadMore();
+                }
+            }
+            onDragEnded: {
+                if (contentY + height > contentHeight - 320) {
+                    fileModel.loadMore();
+                }
+            }
+
             delegate: Rectangle {
                 width: listView.width
                 height: 30
-                color: ListView.isCurrentItem ? "#e8f5f0" : "transparent"
+                // 反馈轮5#2:斑马纹 + 行分隔线,不再"看着一片"
+                color: ListView.isCurrentItem ? "#e8f5f0"
+                     : (ma.containsMouse ? "#f0f6f3"
+                       : (index % 2 === 0 ? "#f7f9fb" : "transparent"))
 
                 // Selection's celadon left bar (B2 §4)
                 Rectangle {
@@ -183,10 +229,13 @@ Rectangle {
                     color: "#2e8a76"
                 }
 
+                // 行底分隔线(反馈轮5#2)
                 Rectangle {
-                    anchors.fill: parent
-                    color: "#f0f0f0"
-                    visible: ma.containsMouse && !ListView.isCurrentItem
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 1
+                    color: "#f0f2f5"
                 }
 
                 RowLayout {
@@ -205,14 +254,14 @@ Rectangle {
                         font.pixelSize: 11; color: "#59626d"
                         font.features: ({ "tnum": 1 })
                         horizontalAlignment: Text.AlignRight
-                        Layout.preferredWidth: 65
+                        Layout.preferredWidth: root.sizeColWidth - 13
                     }
                     Text {
                         text: mtimeText || ""
                         font.pixelSize: 11; color: "#8b95a0"
                         font.features: ({ "tnum": 1 })
                         horizontalAlignment: Text.AlignRight
-                        Layout.preferredWidth: 95
+                        Layout.preferredWidth: root.mtimeColWidth - 13
                     }
                 }
 
