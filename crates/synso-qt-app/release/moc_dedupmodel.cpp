@@ -52,6 +52,7 @@ static constexpr auto qt_meta_stringdata_ZN10DedupModelE = QtMocHelpers::stringD
     "groupRow",
     "memberIdx",
     "checked",
+    "setGroupAllChecked",
     "deleteChecked",
     "clearChecked",
     "totalCount",
@@ -70,26 +71,27 @@ Q_CONSTINIT static const uint qt_meta_data_ZN10DedupModelE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-      10,   14, // methods
-       5,   94, // properties
+      11,   14, // methods
+       5,  105, // properties
        0,    0, // enums/sets
        0,    0, // constructors
        0,       // flags
        4,       // signalCount
 
  // signals: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,   74,    2, 0x06,    6 /* Public */,
-       3,    0,   75,    2, 0x06,    7 /* Public */,
-       4,    0,   76,    2, 0x06,    8 /* Public */,
-       5,    0,   77,    2, 0x06,    9 /* Public */,
+       1,    0,   80,    2, 0x06,    6 /* Public */,
+       3,    0,   81,    2, 0x06,    7 /* Public */,
+       4,    0,   82,    2, 0x06,    8 /* Public */,
+       5,    0,   83,    2, 0x06,    9 /* Public */,
 
  // methods: name, argc, parameters, tag, flags, initial metatype offsets
-       6,    1,   78,    2, 0x02,   10 /* Public */,
-       8,    0,   81,    2, 0x02,   12 /* Public */,
-       9,    1,   82,    2, 0x102,   13 /* Public | MethodIsConst  */,
-      11,    3,   85,    2, 0x02,   15 /* Public */,
-      15,    0,   92,    2, 0x02,   19 /* Public */,
-      16,    0,   93,    2, 0x02,   20 /* Public */,
+       6,    1,   84,    2, 0x02,   10 /* Public */,
+       8,    0,   87,    2, 0x02,   12 /* Public */,
+       9,    1,   88,    2, 0x102,   13 /* Public | MethodIsConst  */,
+      11,    3,   91,    2, 0x02,   15 /* Public */,
+      15,    2,   98,    2, 0x02,   19 /* Public */,
+      16,    0,  103,    2, 0x02,   22 /* Public */,
+      17,    0,  104,    2, 0x02,   23 /* Public */,
 
  // signals: parameters
     QMetaType::Void,
@@ -102,15 +104,16 @@ Q_CONSTINIT static const uint qt_meta_data_ZN10DedupModelE[] = {
     QMetaType::Void,
     QMetaType::Bool, QMetaType::LongLong,   10,
     QMetaType::Void, QMetaType::Int, QMetaType::Int, QMetaType::Bool,   12,   13,   14,
+    QMetaType::Void, QMetaType::Int, QMetaType::Bool,   12,   14,
     QMetaType::Int,
     QMetaType::Void,
 
  // properties: name, type, flags, notifyId, revision
-      17, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      18, QMetaType::Int, 0x00015103, uint(1), 0,
-      19, QMetaType::Int, 0x00015001, uint(2), 0,
-      20, QMetaType::QString, 0x00015001, uint(2), 0,
-      21, QMetaType::Bool, 0x00015001, uint(3), 0,
+      18, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      19, QMetaType::Int, 0x00015103, uint(1), 0,
+      20, QMetaType::Int, 0x00015001, uint(2), 0,
+      21, QMetaType::QString, 0x00015001, uint(2), 0,
+      22, QMetaType::Bool, 0x00015001, uint(3), 0,
 
        0        // eod
 };
@@ -155,6 +158,10 @@ Q_CONSTINIT const QMetaObject DedupModel::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<int, std::false_type>,
         QtPrivate::TypeAndForceComplete<int, std::false_type>,
         QtPrivate::TypeAndForceComplete<bool, std::false_type>,
+        // method 'setGroupAllChecked'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        QtPrivate::TypeAndForceComplete<int, std::false_type>,
+        QtPrivate::TypeAndForceComplete<bool, std::false_type>,
         // method 'deleteChecked'
         QtPrivate::TypeAndForceComplete<int, std::false_type>,
         // method 'clearChecked'
@@ -177,9 +184,10 @@ void DedupModel::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, 
         case 6: { bool _r = _t->isMemberChecked((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])));
             if (_a[0]) *reinterpret_cast< bool*>(_a[0]) = std::move(_r); }  break;
         case 7: _t->setMemberChecked((*reinterpret_cast< std::add_pointer_t<int>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<int>>(_a[2])),(*reinterpret_cast< std::add_pointer_t<bool>>(_a[3]))); break;
-        case 8: { int _r = _t->deleteChecked();
+        case 8: _t->setGroupAllChecked((*reinterpret_cast< std::add_pointer_t<int>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<bool>>(_a[2]))); break;
+        case 9: { int _r = _t->deleteChecked();
             if (_a[0]) *reinterpret_cast< int*>(_a[0]) = std::move(_r); }  break;
-        case 9: _t->clearChecked(); break;
+        case 10: _t->clearChecked(); break;
         default: ;
         }
     }
@@ -253,14 +261,14 @@ int DedupModel::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 10)
+        if (_id < 11)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 10;
+        _id -= 11;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 10)
+        if (_id < 11)
             *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
-        _id -= 10;
+        _id -= 11;
     }
     if (_c == QMetaObject::ReadProperty || _c == QMetaObject::WriteProperty
             || _c == QMetaObject::ResetProperty || _c == QMetaObject::BindableProperty
