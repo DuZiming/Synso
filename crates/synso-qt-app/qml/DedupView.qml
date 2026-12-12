@@ -77,6 +77,8 @@ Rectangle {
         Rectangle { height: 1; Layout.fillWidth: true; color: "#e8e8e8" }
 
         // ── Group list ──
+        // 反馈轮10#2:spacing 归零、卡距挪进委托根——旧 spacing 对
+        // 被过滤掉的高度 0 卡照样生效,一过滤满屏都是空档。
         ListView {
             id: groupList
             Layout.fillWidth: true
@@ -84,57 +86,63 @@ Rectangle {
             clip: true
             model: dedupModel
             boundsBehavior: Flickable.StopAtBounds
-            spacing: 6
+            spacing: 0
             topMargin: 8
             bottomMargin: 8
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-            delegate: Rectangle {
-                id: groupCard
+            delegate: Item {
                 width: groupList.width
+                height: groupCard.visible ? groupCard.height + 6 : 0
+                visible: groupCard.visible
 
-                // 反馈轮4#9:计算式高度——组头固定 38(反馈轮6#8:原
-                // 44 显高、文字沉底)、成员行固定 32,不依赖子项 implicit 链。
-                readonly property var memberArray: members || []
-                readonly property string groupKey: groupName ? groupName : ("#" + groupHash)
-                readonly property bool full: !!root.showAllMap[groupKey]
-                readonly property int shownCount: full ? memberArray.length
-                                                       : Math.min(memberArray.length, 50)
-                // 反馈轮9#5:搜索过滤不命中 → 高度 0(整卡让位)
-                readonly property bool matchesFilter:
-                    root.filterMatches(groupName, groupHash)
-                // 反馈轮9#6:成员行"用时再物化"——旧实现 50 行在委托
-                // 创建时就全建好,展开/收起都在同一帧里翻可见性,卡顿
-                // 即来源于此。展开后 30ms 再建,收起即销毁。(expanded 是
-                // 模型角色,不能直接挂 onChanged——镜像成属性接信号。)
-                property bool rowsLive: false
-                property bool wasExpanded: expanded
-                onWasExpandedChanged: {
-                    if (wasExpanded) rowDelay.restart();
-                    else rowsLive = false;
-                }
-                Timer {
-                    id: rowDelay
-                    interval: 30
-                    onTriggered: groupCard.rowsLive = true
-                }
-                height: !matchesFilter ? 0
-                     : expanded
-                        ? 38 + shownCount * 32 + (memberArray.length > shownCount ? 32 : 0) + 4
-                        : 38
-                visible: matchesFilter
+                Rectangle {
+                    id: groupCard
+                    anchors.top: parent.top
+                    width: parent.width
 
-                radius: 9
-                // 反馈轮6#8:纯白卡 + 明确描边,和玻璃底拉开层次。
-                color: "#ffffff"
-                border.color: expanded ? "#2e8a76"
-                            : (cardHover.hovered ? "#bcd8cf" : "#dfe3e9")
-                border.width: 1
-                clip: true
+                    // 反馈轮4#9:计算式高度——组头固定 38(反馈轮6#8:原
+                    // 44 显高、文字沉底)、成员行固定 32,不依赖子项 implicit 链。
+                    readonly property var memberArray: members || []
+                    readonly property string groupKey: groupName ? groupName : ("#" + groupHash)
+                    readonly property bool full: !!root.showAllMap[groupKey]
+                    readonly property int shownCount: full ? memberArray.length
+                                                           : Math.min(memberArray.length, 50)
+                    // 反馈轮9#5:搜索过滤不命中 → 整卡(含卡距)归零
+                    readonly property bool matchesFilter:
+                        root.filterMatches(groupName, groupHash)
+                    // 反馈轮9#6:成员行"用时再物化"——旧实现 50 行在委托
+                    // 创建时就全建好,展开/收起都在同一帧里翻可见性,卡顿
+                    // 即来源于此。展开后 30ms 再建,收起即销毁。(expanded 是
+                    // 模型角色,不能直接挂 onChanged——镜像成属性接信号。)
+                    property bool rowsLive: false
+                    property bool wasExpanded: expanded
+                    onWasExpandedChanged: {
+                        if (wasExpanded) rowDelay.restart();
+                        else rowsLive = false;
+                    }
+                    Timer {
+                        id: rowDelay
+                        interval: 30
+                        onTriggered: groupCard.rowsLive = true
+                    }
+                    height: !matchesFilter ? 0
+                         : expanded
+                            ? 38 + 1 + shownCount * 32 + (memberArray.length > shownCount ? 32 : 0) + 4
+                            : 38
+                    visible: matchesFilter
 
-                // 悬停只换描边色(反馈轮6#8:上移 Translate 会把首卡
-                // 顶缘裁进 ListView 的 clip 区,也是"顶部被遮挡"的来源)。
-                HoverHandler { id: cardHover }
+                    radius: 9
+                    // 反馈轮6#8:纯白卡 + 明确描边,和玻璃底拉开层次。
+                    color: "#ffffff"
+                    border.color: expanded ? "#2e8a76"
+                                : (cardHover.hovered ? "#bcd8cf" : "#dfe3e9")
+                    border.width: 1
+                    clip: true
+
+                    // 悬停只换描边色(反馈轮6#8:上移 Translate 会把首卡
+                    // 顶缘裁进 ListView 的 clip 区,也是"顶部被遮挡"的来源)。
+                    HoverHandler { id: cardHover }
 
                 // ── Group header(顶部固定 38px 带,内容垂直居中——
                 // 反馈轮8#5:垂直居中是相对这条带,不是整张展开后的卡) ──
@@ -211,7 +219,9 @@ Rectangle {
                             width: parent ? parent.width : 400
                             height: 32
                             radius: 5
-                            color: memberMa.containsMouse ? "#f0f0f0" : "transparent"
+                            // 反馈轮10#1:成员行间隔底色(斑马纹)+ 悬停加深
+                            color: memberMa.containsMouse ? "#e8eef3"
+                                 : (index % 2 === 0 ? "#f5f7fa" : "transparent")
 
                             RowLayout {
                                 anchors.fill: parent
@@ -297,6 +307,16 @@ Rectangle {
                     anchors { top: parent.top; left: parent.left; right: parent.right }
                     height: 38
                     onClicked: dedupModel.toggleExpanded(index)
+                }
+
+                // 反馈轮10#1:组头与成员区的分隔线
+                Rectangle {
+                    visible: expanded
+                    anchors { top: parent.top; left: parent.left; right: parent.right }
+                    anchors.topMargin: 38
+                    height: 1
+                    color: "#eceff4"
+                }
                 }
             }
         }

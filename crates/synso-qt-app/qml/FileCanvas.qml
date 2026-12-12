@@ -53,16 +53,7 @@ Rectangle {
             Layout.preferredHeight: 40
             spacing: 10
 
-            ToolButton {
-                text: "‹"
-                font.pixelSize: 16
-                enabled: false  // TODO: nav history
-            }
-            ToolButton {
-                text: "›"
-                font.pixelSize: 16
-                enabled: false
-            }
+            // 反馈轮10#3:去掉无功能的前进/后退占位按钮
 
             Text {
                 text: fileModel.searchMode ? "搜索: " + fileModel.query : "全部文件"
