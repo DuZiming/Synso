@@ -128,7 +128,7 @@ Rectangle {
         anchors.margins: 8
         spacing: 4
 
-        // ── Wordmark + 收起/展开按钮(反馈轮3#2) ──
+        // ── Wordmark ──
         Item {
             width: parent.width
             height: 30
@@ -156,46 +156,6 @@ Rectangle {
                     visible: root.expanded
                     anchors.verticalCenter: parent.verticalCenter
                 }
-            }
-
-            // 收起按钮(展开态,右上角)
-            Rectangle {
-                visible: root.expanded
-                anchors.right: parent.right
-                anchors.rightMargin: 2
-                anchors.verticalCenter: parent.verticalCenter
-                width: 26; height: 26; radius: 7
-                color: collapseMa.containsMouse ? "#f0f0f0" : "transparent"
-                Text {
-                    anchors.centerIn: parent
-                    text: "⟨"; font.pixelSize: 13; color: "#59626d"
-                }
-                MouseArea {
-                    id: collapseMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: { root.pinnedExpanded = false; root.pinned = true; }
-                }
-            }
-        }
-
-        // 展开按钮(收起态,居中)
-        Rectangle {
-            visible: !root.expanded
-            width: 30; height: 26; radius: 7
-            anchors.horizontalCenter: parent.horizontalCenter
-            color: expandMa.containsMouse ? "#f0f0f0" : "transparent"
-            Text {
-                anchors.centerIn: parent
-                text: "⟩"; font.pixelSize: 13; color: "#59626d"
-            }
-            MouseArea {
-                id: expandMa
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: { root.pinnedExpanded = true; root.pinned = true; }
             }
         }
 
@@ -344,10 +304,48 @@ Rectangle {
 
         Item { height: 4 }
 
-        // ── Pin(回到自动收起模式;收起/展开按钮在顶部,反馈轮3#2) ──
+        // ── 底部:收起/展开按钮 + 📌(反馈轮4#2:固定在底部,收起与
+        // 展开状态位置一致;收起态仅按钮居中) ──
+        Item { height: 4 }
+
+        Rectangle {
+            visible: !root.expanded
+            width: 30; height: 26; radius: 7
+            anchors.horizontalCenter: parent.horizontalCenter
+            color: collapseBtnMa.containsMouse ? "#f0f0f0" : "transparent"
+            Text {
+                anchors.centerIn: parent
+                text: "⟩"; font.pixelSize: 13; color: "#59626d"
+            }
+            MouseArea {
+                id: collapseBtnMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: { root.pinnedExpanded = true; root.pinned = true; }
+            }
+        }
+
         Row {
+            visible: root.expanded
             spacing: 2
             leftPadding: 2
+
+            Rectangle {
+                width: 26; height: 26; radius: 7
+                color: toggleBtnMa.containsMouse ? "#f0f0f0" : "transparent"
+                Text {
+                    anchors.centerIn: parent
+                    text: "⟨"; font.pixelSize: 13; color: "#59626d"
+                }
+                MouseArea {
+                    id: toggleBtnMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: { root.pinnedExpanded = false; root.pinned = true; }
+                }
+            }
 
             Rectangle {
                 width: 28; height: 28; radius: 8
