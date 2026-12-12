@@ -470,6 +470,23 @@ mod tests {
         assert_eq!(docs.total, 3, "pdf + txt + md");
     }
 
+    /// 反馈轮8#2: search-time per-type counts — while a query is live the
+    /// rail badges describe the match set, not the whole library.
+    #[test]
+    fn search_counts_bucket_the_match_set() {
+        let (_keep, hot) = fixture();
+        // "报" hits 报告 v2.pdf only — 1 total, 1 doc.
+        let hit = crate::query::count_by_type(&hot, &crate::query::parse_query("报"));
+        assert_eq!(hit, [1, 0, 0, 0, 1]);
+        // Empty text = the whole library: 6 total, 1 image, 1 video,
+        // 1 audio, 3 docs (pdf + txt + md).
+        let all = crate::query::count_by_type(&hot, &crate::query::parse_query(""));
+        assert_eq!(all, [6, 1, 1, 1, 3]);
+        // An extension nothing carries → all zeros.
+        let none = crate::query::count_by_type(&hot, &crate::query::parse_query("ext:xyz"));
+        assert_eq!(none, [0, 0, 0, 0, 0]);
+    }
+
     #[test]
     fn path_is_separator_joined_full_spelling() {
         let (_keep, hot) = fixture();

@@ -1031,6 +1031,15 @@ impl Engine {
         ]
     }
 
+    /// 反馈轮8#2:the rail's five per-type counts over the SEARCH match
+    /// set — while a query is live the badges must describe the results
+    /// (全部=总数、图片/视频/…各自桶), not the whole library.
+    pub fn search_counts(&self, text: &str) -> [u64; 5] {
+        let parsed = crate::query::parse_query(text);
+        let hot = read_unpoisoned(&self.hot);
+        crate::query::count_by_type(&hot, &parsed)
+    }
+
     /// Pre-builds the sorted vectors for the five default rail views
     /// (All/Image/Video/Audio/Doc × path-asc, the Canvas default sort)
     /// on a background thread. Called after the hot index loads — the

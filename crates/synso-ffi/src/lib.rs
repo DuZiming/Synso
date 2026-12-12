@@ -313,6 +313,28 @@ pub extern "C" fn synso_rail_counts(handle: *mut EngineHandle) -> *mut i64 {
 
 // ── Library stats (status bar) ──
 
+/// 反馈轮8#2: the rail's five per-type counts over the SEARCH match set
+/// (the badges while a query is live). Free with `synso_free_i64_array`.
+#[no_mangle]
+pub extern "C" fn synso_search_counts(handle: *mut EngineHandle, query: *const c_char) -> *mut i64 {
+    if handle.is_null() || query.is_null() {
+        return std::ptr::null_mut();
+    }
+    let handle = unsafe { &*handle };
+    let Ok(text) = unsafe { CStr::from_ptr(query) }.to_str() else {
+        return std::ptr::null_mut();
+    };
+    let counts = handle.engine.search_counts(text);
+    let boxed: Box<[i64; 5]> = Box::new([
+        counts[0] as i64,
+        counts[1] as i64,
+        counts[2] as i64,
+        counts[3] as i64,
+        counts[4] as i64,
+    ]);
+    Box::into_raw(boxed) as *mut i64
+}
+
 #[no_mangle]
 pub extern "C" fn synso_library_stats(handle: *mut EngineHandle) -> SynsoLibraryStatsC {
     let null_stats = SynsoLibraryStatsC {

@@ -371,6 +371,53 @@ pub(crate) fn run_parsed(
     }
 }
 
+/// 反馈轮8#2:the rail's five per-type counts over the SEARCH match set —
+/// `run_parsed`'s filter chain (dimension predicates + free-text words),
+/// no ranking, no paging, one pass, five buckets. The rail badges swap to
+/// these while a query is live, so 全部/图片/… reflect the results, not
+/// the whole library.
+pub(crate) fn count_by_type(hot: &HotIndex, q: &ParsedQuery) -> [u64; 5] {
+    let mut out = [0u64; 5];
+    if !hot.is_warm() {
+        return out;
+    }
+    let ext_id = match &q.ext {
+        Some(want) => match hot.ext_id_of(want) {
+            Some(id) => Some(id),
+            None => return out,
+        },
+        None => None,
+    };
+    let path_filter = PathFilter::build(hot, &q.path_prefix);
+    let words: Vec<String> = q.text.split_whitespace().map(str::to_lowercase).collect();
+    let prepared: Vec<PreparedWord> = words.iter().map(|word| PreparedWord::new(word)).collect();
+    for slot in 0..hot.slot_count() {
+        if !passes_filters(hot, q, ext_id, &path_filter, slot) {
+            continue;
+        }
+        if !words.is_empty() && classify_words(hot, slot, &prepared).is_none() {
+            continue;
+        }
+        out[0] += 1;
+        // Same bucket logic as browse::slot_in_scope: ext id 0 (no
+        // extension) is the Other bucket.
+        let slot_ext = hot.ext_id(slot);
+        let kind = if slot_ext == 0 {
+            crate::browse::ExtKind::Other
+        } else {
+            crate::browse::ext_kind(hot.ext_of(slot_ext))
+        };
+        match kind {
+            crate::browse::ExtKind::Image => out[1] += 1,
+            crate::browse::ExtKind::Video => out[2] += 1,
+            crate::browse::ExtKind::Audio => out[3] += 1,
+            crate::browse::ExtKind::Doc => out[4] += 1,
+            crate::browse::ExtKind::Other => {}
+        }
+    }
+    out
+}
+
 /// The `path:` filter, prepared once per ranking pass. A needle WITH a
 /// separator can match across a segment boundary (`path:cs\proj`), so
 /// surviving slots are checked by materializing their path — the original
