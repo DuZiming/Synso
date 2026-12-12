@@ -195,19 +195,24 @@ Rectangle {
             }
         }
 
-        RowLayout {
+        // 反馈#5:旭日占满整页,左右卡片浮动覆盖(B2 §6),不再挤占中间。
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 10
 
-            // Left card: path (current → top)
+            // Left floating card: path (current → top)
             Rectangle {
-                Layout.preferredWidth: 200
-                Layout.fillHeight: true
+                width: 200
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.margins: 12
+                z: 2
                 radius: 14
                 color: Qt.rgba(1, 1, 1, 0.78)
                 border.color: "#e0e0e0"
                 visible: treeData !== null
+                clip: true
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -268,20 +273,20 @@ Rectangle {
                 }
             }
 
-            // Center: sunburst canvas
+            // Center: sunburst canvas fills the page
             Canvas {
                 id: canvas
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                anchors.fill: parent
 
                 onPaint: {
                     var ctx = getContext("2d");
                     ctx.clearRect(0, 0, width, height);
                     if (!treeData) return;
 
-                    var cx = 0;           // flat edge at left (x=0)
                     var cy = height / 2;
                     var maxR = (Math.min(width, height) / 2 - 20) * root.scaleFactor;
+                    // 反馈#5:半圆包围盒 [cx, cx+maxR] 在页面内水平居中
+                    var cx = (width - maxR) / 2;
                     var ringW = maxR / 8;  // 8 rings
                     var base = 20 * root.scaleFactor;
 
@@ -372,12 +377,14 @@ Rectangle {
 
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: {
+                    onClicked: function(mouse) {
                         // Determine which ring/segment was clicked
-                        var dx = mouse.x;
+                        // (geometry must mirror onPaint exactly).
+                        var maxR = (Math.min(canvas.width, canvas.height) / 2 - 20) * root.scaleFactor;
+                        var cx = (canvas.width - maxR) / 2;
+                        var dx = mouse.x - cx;
                         var dy = mouse.y - canvas.height / 2;
                         var r = Math.sqrt(dx * dx + dy * dy);
-                        var maxR = (Math.min(canvas.width, canvas.height) / 2 - 20) * root.scaleFactor;
                         var ringW = maxR / 8;
                         var base = 20 * root.scaleFactor;
                         var depth = Math.floor((r - base) / ringW);
@@ -440,7 +447,7 @@ Rectangle {
                         canvas.requestPaint();
                     }
 
-                    onDoubleClicked: {
+                    onDoubleClicked: function(mouse) {
                         // Drill: re-root the tree at the clicked segment.
                         var chain = hitChain(mouse.x, mouse.y);
                         if (chain && chain.length > 0) {
@@ -451,14 +458,19 @@ Rectangle {
                 }
             }
 
-            // Right card: children of selected
+            // Right floating card: children of selected
             Rectangle {
-                Layout.preferredWidth: 230
-                Layout.fillHeight: true
+                width: 230
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.margins: 12
+                z: 2
                 radius: 14
                 color: Qt.rgba(1, 1, 1, 0.72)
                 border.color: "#e0e0e0"
                 visible: treeData !== null
+                clip: true
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -572,14 +584,16 @@ Rectangle {
     function hitChain(x, y) {
         if (!treeData) return null;
         var dy = y - canvas.height / 2;
-        var r = Math.sqrt(x * x + dy * dy);
         var maxR = (Math.min(canvas.width, canvas.height) / 2 - 20) * scaleFactor;
+        var cx = (canvas.width - maxR) / 2;   // mirror onPaint geometry
+        var dx = x - cx;
+        var r = Math.sqrt(dx * dx + dy * dy);
         var ringW = maxR / 8;
         var base = 20 * scaleFactor;
         var depth = Math.floor((r - base) / ringW);
         if (depth < 0 || depth >= 8) return null;
 
-        var angle = Math.atan2(dy, x);
+        var angle = Math.atan2(dy, dx);
         if (angle < -Math.PI / 2 || angle > Math.PI / 2) return null;
 
         var node = treeData;
