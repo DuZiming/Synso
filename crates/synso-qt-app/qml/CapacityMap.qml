@@ -3,11 +3,13 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // CapacityMap: full-page sunburst chart + top bar (title, volume
-// picker, breadcrumb) + left path card + right children card.
-// The sunburst is a Canvas-drawn 8-ring half-circle (flat edge left,
-// arcs right); selected chain highlighted in celadon. Wheel zooms
-// (0.6–1.6); double-click drills (re-roots the tree); an unindexed
-// gray segment rings a volume root (B2 §6).
+// picker, breadcrumb) + left path card + right children card (both
+// floating overlays, B2 §6). The sunburst is a Canvas-drawn 8-ring
+// FULL circle centered in the page; the selected chain is highlighted
+// in celadon. Wheel zooms (0.6–1.6, throttled — feedback: zoom lag);
+// double-click drills (re-roots the tree); an unindexed gray segment
+// rings a volume root (B2 §6). Segment geometry is precomputed into a
+// flat list on data change so paint/hit-test never re-walk the tree.
 
 Rectangle {
     id: root
@@ -31,6 +33,7 @@ Rectangle {
         var json = bridge.capacityTreeJson(path, 8);
         if (json) {
             treeData = JSON.parse(json);
+            rebuildSegments();
             selectedChain = [];
             showUnindexedHint = false;
             rootVolume = null;
@@ -39,6 +42,39 @@ Rectangle {
             }
             canvas.requestPaint();
         }
+    }
+
+    // ── Flat segment cache ──
+    // {depth, a0, a1, key} for every ring segment, key = "0/4/2" chain
+    // indices. Rebuilt only when the tree changes — paint and hit
+    // tests are O(n) scans with no tree walk, no per-frame allocation.
+    property var flatSegs: []
+    function rebuildSegments() {
+        if (!treeData) { flatSegs = []; return; }
+        var segs = [];
+        (function walk(node, depth, a0, a1, key) {
+            if (depth >= 8) return;
+            segs.push({ depth: depth, a0: a0, a1: a1, key: key });
+            if (!node.children || node.children.length === 0) return;
+            var total = 0;
+            for (var i = 0; i < node.children.length; i++) total += node.children[i].bytes;
+            if (total <= 0) return;
+            var a = a0;
+            for (var j = 0; j < node.children.length; j++) {
+                var span = (node.children[j].bytes / total) * (a1 - a0);
+                walk(node.children[j], depth + 1, a, a + span,
+                     key === "" ? String(j) : key + "/" + j);
+                a += span;
+            }
+        })(treeData, 0, 0, Math.PI * 2, "");
+        flatSegs = segs;
+    }
+
+    // Ring geometry shared by paint and hit tests (mirror exactly).
+    function geom() {
+        var maxR = (Math.min(canvas.width, canvas.height) / 2 - 16) * scaleFactor;
+        return { cx: canvas.width / 2, cy: canvas.height / 2,
+                 maxR: maxR, ringW: maxR / 8, base: 14 * scaleFactor };
     }
 
     Component.onCompleted: {
@@ -273,7 +309,7 @@ Rectangle {
                 }
             }
 
-            // Center: sunburst canvas fills the page
+            // Center: sunburst canvas fills the page (full circle)
             Canvas {
                 id: canvas
                 anchors.fill: parent
@@ -283,65 +319,46 @@ Rectangle {
                     ctx.clearRect(0, 0, width, height);
                     if (!treeData) return;
 
-                    var cy = height / 2;
-                    var maxR = (Math.min(width, height) / 2 - 20) * root.scaleFactor;
-                    // 反馈#5:半圆包围盒 [cx, cx+maxR] 在页面内水平居中
-                    var cx = (width - maxR) / 2;
-                    var ringW = maxR / 8;  // 8 rings
-                    var base = 20 * root.scaleFactor;
+                    var g = root.geom();
+                    var cx = g.cx, cy = g.cy, ringW = g.ringW, base = g.base;
 
                     // Non-selected colors (soft muted palette)
                     var palette = ["#c8d8e6", "#d4cfc4", "#b8c8d4", "#e0d8cc",
                                    "#c4d0d8", "#d8ccb8", "#bcc8cc", "#d4ccc0"];
                     // Selected chain color (celadon gradient)
                     var selColors = ["#2e8a76", "#3a9783", "#4aa890", "#5cb89d",
-                                    "#6fc5aa", "#82d0b7", "#95d9c4", "#a8e1d0"];
+                                     "#6fc5aa", "#82d0b7", "#95d9c4", "#a8e1d0"];
 
-                    function drawRing(node, depth, startAngle, endAngle, isSel) {
-                        if (depth >= 8) return;
-                        var r0 = ringW * depth + base;
+                    // Selected ⟺ selKey is a prefix of the segment key
+                    // ("" prefixes everything → root ring always celadon,
+                    // matching the original recursive highlight).
+                    var selKey = selectedChain.length ? selectedChain.join("/") : "";
+
+                    for (var i = 0; i < root.flatSegs.length; i++) {
+                        var s = root.flatSegs[i];
+                        var sel = s.depth === 0 || s.key === selKey
+                                  || s.key.indexOf(selKey + "/") === 0;
+                        var r0 = ringW * s.depth + base;
                         var r1 = r0 + ringW - 2;
-                        var colors = isSel ? selColors : palette;
-
                         ctx.beginPath();
-                        ctx.arc(cx, cy, r1, startAngle, endAngle);
-                        ctx.arc(cx, cy, r0, endAngle, startAngle, true);
+                        ctx.arc(cx, cy, r1, s.a0, s.a1);
+                        ctx.arc(cx, cy, r0, s.a1, s.a0, true);
                         ctx.closePath();
-                        ctx.fillStyle = colors[depth % colors.length];
+                        ctx.fillStyle = (sel ? selColors : palette)[s.depth % 8];
                         ctx.fill();
                         ctx.strokeStyle = "#ffffff";
                         ctx.lineWidth = 1;
                         ctx.stroke();
-
-                        // Children
-                        if (!node.children || node.children.length === 0) return;
-                        var total = 0;
-                        for (var i = 0; i < node.children.length; i++) {
-                            total += node.children[i].bytes;
-                        }
-                        if (total <= 0) return;
-
-                        var angle = startAngle;
-                        for (var j = 0; j < node.children.length; j++) {
-                            var child = node.children[j];
-                            var span = (child.bytes / total) * (endAngle - startAngle);
-                            var childSel = isSel && selectedChain[depth] === j;
-                            drawRing(child, depth + 1, angle, angle + span, childSel);
-                            angle += span;
-                        }
                     }
-
-                    // Draw from center outward (half circle: -π/2 to π/2)
-                    drawRing(treeData, 0, -Math.PI / 2, Math.PI / 2, true);
 
                     // Unindexed gray segment (volume root only, B2 §6):
                     // a thin outer ring spanning unindexed/used of the
-                    // half-circle.
+                    // full circle.
                     if (rootVolume && rootVolume.used_bytes > 0 &&
                         rootVolume.unindexed_bytes > 0 && selectedChain.length === 0) {
                         var gr0 = ringW * 8 + base + 2;
                         var gr1 = gr0 + ringW * 0.55;
-                        var gspan = Math.min(1, rootVolume.unindexed_bytes / rootVolume.used_bytes) * Math.PI;
+                        var gspan = Math.min(1, rootVolume.unindexed_bytes / rootVolume.used_bytes) * Math.PI * 2;
                         ctx.beginPath();
                         ctx.arc(cx, cy, gr1, -Math.PI / 2, -Math.PI / 2 + gspan);
                         ctx.arc(cx, cy, gr0, -Math.PI / 2 + gspan, -Math.PI / 2, true);
@@ -353,7 +370,7 @@ Rectangle {
                     // Center hub label
                     ctx.fillStyle = "rgba(255,255,255,0.85)";
                     ctx.beginPath();
-                    ctx.arc(cx, cy, Math.max(16, base - 2), -Math.PI / 2, Math.PI / 2);
+                    ctx.arc(cx, cy, Math.max(16, base + 2), 0, Math.PI * 2);
                     ctx.fill();
                     ctx.strokeStyle = "#2e8a76";
                     ctx.lineWidth = 1.5;
@@ -361,83 +378,48 @@ Rectangle {
 
                     ctx.fillStyle = "#1f6455";
                     ctx.font = "bold 10px sans-serif";
-                    ctx.textAlign = "left";
-                    var totalStr = formatBytes(treeData.bytes || 0);
-                    ctx.fillText(totalStr, cx + 4, cy - 4);
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText(formatBytes(treeData.bytes || 0), cx, cy);
                 }
 
+                // 反馈#3:wheel zoom was laggy — coalesce events into one
+                // paint per 30ms and keep paint cheap via flatSegs.
                 WheelHandler {
                     acceptedModifiers: Qt.NoModifier
                     onWheel: function(wheel) {
                         root.scaleFactor = Math.max(0.6, Math.min(1.6,
                             root.scaleFactor - wheel.angleDelta.y * 0.0012));
-                        canvas.requestPaint();
+                        zoomTimer.restart();
                     }
+                }
+                Timer {
+                    id: zoomTimer
+                    interval: 30
+                    onTriggered: canvas.requestPaint()
                 }
 
                 MouseArea {
                     anchors.fill: parent
                     onClicked: function(mouse) {
-                        // Determine which ring/segment was clicked
-                        // (geometry must mirror onPaint exactly).
-                        var maxR = (Math.min(canvas.width, canvas.height) / 2 - 20) * root.scaleFactor;
-                        var cx = (canvas.width - maxR) / 2;
-                        var dx = mouse.x - cx;
-                        var dy = mouse.y - canvas.height / 2;
+                        var g = root.geom();
+                        var dx = mouse.x - g.cx;
+                        var dy = mouse.y - g.cy;
                         var r = Math.sqrt(dx * dx + dy * dy);
-                        var ringW = maxR / 8;
-                        var base = 20 * root.scaleFactor;
-                        var depth = Math.floor((r - base) / ringW);
 
                         // Gray unindexed ring hit → toggle the hint.
                         if (rootVolume && rootVolume.unindexed_bytes > 0 && selectedChain.length === 0) {
-                            var gr0 = ringW * 8 + base + 2;
-                            var gr1 = gr0 + ringW * 0.55;
+                            var gr0 = g.ringW * 8 + g.base + 2;
+                            var gr1 = gr0 + g.ringW * 0.55;
                             if (r >= gr0 && r <= gr1) {
                                 root.showUnindexedHint = !root.showUnindexedHint;
                                 canvas.requestPaint();
                                 return;
                             }
                         }
-                        if (depth < 0 || depth >= 8 || !treeData) return;
 
-                        // Determine angle (only right half)
-                        var angle = Math.atan2(dy, dx);
-                        if (angle < -Math.PI / 2 || angle > Math.PI / 2) return;
-
-                        // Walk the tree to find the segment at this depth
-                        var node = treeData;
-                        var chain = [];
-                        var startAngle = -Math.PI / 2;
-                        var endAngle = Math.PI / 2;
-
-                        for (var d = 0; d <= depth; d++) {
-                            if (!node.children || node.children.length === 0) break;
-                            var total = 0;
-                            for (var i = 0; i < node.children.length; i++) {
-                                total += node.children[i].bytes;
-                            }
-                            if (total <= 0) break;
-
-                            var a = startAngle;
-                            var found = -1;
-                            for (var j = 0; j < node.children.length; j++) {
-                                var child = node.children[j];
-                                var span = (child.bytes / total) * (endAngle - startAngle);
-                                if (angle >= a && angle < a + span) {
-                                    found = j;
-                                    node = child;
-                                    startAngle = a;
-                                    endAngle = a + span;
-                                    break;
-                                }
-                                a += span;
-                            }
-                            if (found < 0) break;
-                            chain.push(found);
-                        }
-
-                        // Update or extend selection
+                        var chain = root.hitChain(mouse.x, mouse.y);
+                        if (!chain) return;
                         if (chain.length === selectedChain.length &&
                             chain.every(function(v, i) { return v === selectedChain[i]; })) {
                             selectedChain = [];  // Deselect on re-click
@@ -449,7 +431,7 @@ Rectangle {
 
                     onDoubleClicked: function(mouse) {
                         // Drill: re-root the tree at the clicked segment.
-                        var chain = hitChain(mouse.x, mouse.y);
+                        var chain = root.hitChain(mouse.x, mouse.y);
                         if (chain && chain.length > 0) {
                             var path = chainPath(chain);
                             if (path !== "") loadTree(path);
@@ -580,49 +562,27 @@ Rectangle {
         }
     }
 
-    // Hit-test the chain at canvas coords (shared by double-click).
+    // Hit-test the chain at canvas coords (full circle, flat lookup).
     function hitChain(x, y) {
         if (!treeData) return null;
-        var dy = y - canvas.height / 2;
-        var maxR = (Math.min(canvas.width, canvas.height) / 2 - 20) * scaleFactor;
-        var cx = (canvas.width - maxR) / 2;   // mirror onPaint geometry
-        var dx = x - cx;
+        var g = geom();
+        var dx = x - g.cx;
+        var dy = y - g.cy;
         var r = Math.sqrt(dx * dx + dy * dy);
-        var ringW = maxR / 8;
-        var base = 20 * scaleFactor;
-        var depth = Math.floor((r - base) / ringW);
+        if (r < g.base || r > g.maxR) return null;  // hub or outside
+        var depth = Math.floor((r - g.base) / g.ringW);
         if (depth < 0 || depth >= 8) return null;
 
         var angle = Math.atan2(dy, dx);
-        if (angle < -Math.PI / 2 || angle > Math.PI / 2) return null;
-
-        var node = treeData;
-        var chain = [];
-        var startAngle = -Math.PI / 2;
-        var endAngle = Math.PI / 2;
-        for (var d = 0; d <= depth; d++) {
-            if (!node.children || node.children.length === 0) break;
-            var total = 0;
-            for (var i = 0; i < node.children.length; i++) {
-                total += node.children[i].bytes;
+        if (angle < 0) angle += Math.PI * 2;
+        for (var i = 0; i < flatSegs.length; i++) {
+            var s = flatSegs[i];
+            if (s.depth !== depth) continue;
+            if (angle >= s.a0 && angle < s.a1) {
+                return s.key === "" ? [] : s.key.split("/").map(Number);
             }
-            if (total <= 0) break;
-            var a = startAngle;
-            var found = -1;
-            for (var j = 0; j < node.children.length; j++) {
-                var child = node.children[j];
-                var span = (child.bytes / total) * (endAngle - startAngle);
-                if (angle >= a && angle < a + span) {
-                    found = j; node = child;
-                    startAngle = a; endAngle = a + span;
-                    break;
-                }
-                a += span;
-            }
-            if (found < 0) break;
-            chain.push(found);
         }
-        return chain;
+        return null;
     }
 
     function formatBytes(bytes) {
