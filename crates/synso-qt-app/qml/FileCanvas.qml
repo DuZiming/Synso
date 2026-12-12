@@ -38,16 +38,57 @@ Rectangle {
         } catch (e) { return false; }
     }
 
-    // ── 瀑布流布局状态(根级) ──
+    // ── 音频页播放(反馈轮13#5) ──
+    function scopeIsAudio() {
+        try {
+            var s = JSON.parse(fileModel.scopeJson || '{"kind":"all"}');
+            return s.kind === "byType" && s.value && s.value.t === "audio";
+        } catch (e) { return false; }
+    }
+    readonly property bool audioMode: scopeIsAudio()
+    property string playingPath: ""     // 正在播放(或暂停中)的文件路径
+    property bool playingState: false   // 轮询 MCI 的播放态
+    // MCI 是系统侧单流,Qt 拿不到事件——250ms 轮询模式(反馈轮13#5)
+    Timer {
+        interval: 250
+        running: root.playingPath !== "" && root.visible
+        repeat: true
+        onTriggered: if (bridge) root.playingState = bridge.audioIsPlaying()
+    }
+    function togglePlay(p) {
+        if (!bridge || p === "") return;
+        if (root.playingPath === p) {
+            // 同一行:播放↔暂停
+            if (root.playingState) bridge.audioPause();
+            else bridge.audioResume();
+            root.playingState = !root.playingState;
+        } else {
+            // 换曲:A 停,B 播(audioPlay 内部先 close 旧流)
+            root.playingPath = p;
+            root.playingState = true;
+            bridge.audioPlay(p);
+        }
+    }
+
+    // ── 瀑布流布局状态(根级;反馈轮13#1:列数自适应铺满宽度) ──
     readonly property bool imageMode: scopeIsImage()
-    readonly property real wfColWidth: 220
+    readonly property real wfGap: 12
+    readonly property real wfEffColWidth: 220   // relayout 按实际宽度摊算
     property var wfHeights: ({})      // row -> 已加载图高(未加载默认 260)
     property var wfPos: ({})          // row -> {x, y}
     property real wfTotalHeight: 0
     property int wfPosVersion: 0
 
     function wfRelayout() {
-        var cols = Math.max(2, Math.floor((width - 24) / (wfColWidth + 12)));
+        // 先按"理想列宽 ~230"估列数,再把剩余宽度摊进每一列——右侧
+        // 不留大空(旧:固定 220 宽,余数全空在最右边)。
+        var cols = Math.max(2, Math.round(width / 242));
+        var cw = Math.floor((width - (cols + 1) * wfGap) / cols);
+        if (cw < 140) {  // 窗口太窄:退两列
+            cols = 2;
+            cw = Math.floor((width - 3 * wfGap) / 2);
+        }
+        wfEffColWidth = cw;
         var colH = [];
         for (var c = 0; c < cols; c++) colH.push(0);
         var n = fileModel.rowCount();
@@ -55,12 +96,12 @@ Rectangle {
             var col = 0;
             for (var k = 1; k < cols; k++) if (colH[k] < colH[col]) col = k;
             var h = wfHeights[i] || 260;
-            wfPos[i] = { x: 12 + col * (wfColWidth + 12), y: colH[col] };
-            colH[col] += h + 12;
+            wfPos[i] = { x: wfGap + col * (cw + wfGap), y: colH[col] };
+            colH[col] += h + wfGap;
         }
         var maxH = 0;
         for (var m = 0; m < cols; m++) maxH = Math.max(maxH, colH[m]);
-        wfTotalHeight = maxH + 12;
+        wfTotalHeight = maxH;
         wfPosVersion++;
     }
 
@@ -310,8 +351,13 @@ Rectangle {
             }
 
             delegate: Rectangle {
+                id: rowDel
                 width: listView.width
                 height: 30
+                // 反馈轮13#5:本行是否为当前播放曲
+                readonly property string rowPath: String(path || "")
+                readonly property bool isThisPlaying: root.playingPath === rowPath
+                readonly property bool isPlayingNow: isThisPlaying && root.playingState
                 // 反馈轮5#2:斑马纹 + 行分隔线,不再"看着一片"
                 color: ListView.isCurrentItem ? "#e8f5f0"
                      : (ma.containsMouse ? "#f0f6f3"
@@ -339,6 +385,53 @@ Rectangle {
                     anchors.leftMargin: 8
                     anchors.rightMargin: 8
                     spacing: 8
+
+                    // 播放/暂停按钮列(反馈轮13#5,仅音频页)
+                    Item {
+                        visible: root.audioMode
+                        Layout.preferredWidth: 30
+                        Layout.fillHeight: true
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 20; height: 20; radius: 10
+                            color: rowDel.isThisPlaying ? "#2e8a76" : "#eef2f5"
+                            // 三角(待播)/ 双竖条(播放中 → 按下变暂停)
+                            Canvas {
+                                id: playIcon
+                                anchors.centerIn: parent
+                                width: 10; height: 10
+                                onPaint: {
+                                    var ctx = getContext("2d");
+                                    ctx.clearRect(0, 0, width, height);
+                                    ctx.fillStyle = rowDel.isThisPlaying ? "#ffffff" : "#2e8a76";
+                                    if (rowDel.isPlayingNow) {
+                                        // 播放中图标 = 双竖条(按它即暂停)
+                                        ctx.fillRect(1, 0, 3, 10);
+                                        ctx.fillRect(6, 0, 3, 10);
+                                    } else {
+                                        ctx.beginPath();
+                                        ctx.moveTo(2, 0);
+                                        ctx.lineTo(9, 5);
+                                        ctx.lineTo(2, 10);
+                                        ctx.closePath();
+                                        ctx.fill();
+                                    }
+                                }
+                                // 状态变化时重画(播放↔暂停图标切换)
+                                Connections {
+                                    target: root
+                                    function onPlayingPathChanged() { playIcon.requestPaint() }
+                                    function onPlayingStateChanged() { playIcon.requestPaint() }
+                                }
+                                Component.onCompleted: requestPaint()
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.togglePlay(rowPath)
+                        }
+                    }
                     Text {
                         text: name || ""
                         font.pixelSize: 12
@@ -400,66 +493,104 @@ Rectangle {
                 Repeater {
                     model: fileModel
 
-                    delegate: Rectangle {
-                        // 位置绑定挂在 wfPosVersion 上,重排时全体刷新
+                    // 反馈轮13#3:卡片本体 + 底部阴影层;选中强浮起、
+                    // 悬停弱浮起;卡片之间由 wfGap 分隔,不重叠;无文件名。
+                    delegate: Item {
+                        id: wfCell
+                        // 重排动画(反馈轮13#1):窗口变宽/新图定高时
+                        // 卡片滑到新位置,而不是瞬跳。
                         x: { root.wfPosVersion; var p = root.wfPos[index]; return p ? p.x : 0 }
                         y: { root.wfPosVersion; var p = root.wfPos[index]; return p ? p.y : 0 }
-                        width: root.wfColWidth
+                        width: root.wfEffColWidth
                         height: (root.wfHeights[index] || 260)
-                        radius: 10
-                        color: "#f4f6f9"
-                        border.color: listView.currentIndex === index ? "#2e8a76"
-                                 : (wfMa.containsMouse ? "#bcd8cf" : "#e4e8ee")
-                        border.width: 1
-                        clip: true
+                        Behavior on x { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                        Behavior on y { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                        Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                        z: wfMa.containsMouse || isSel ? 2 : 1
 
-                        // 视口 ±600px 才解码,滚远即卸载——否则分页累计
-                        // 几百张图的解码内存会一路涨上去。
+                        readonly property bool isSel: listView.currentIndex === index
+                        readonly property real lift: isSel ? 6 : (wfMa.containsMouse ? 3 : 0)
+
+                        // 视口 ±600px 才解码,滚远即卸载(反馈轮12#6)
                         property bool nearView: {
-                            var yy = y;  // 触发 y/contentY 依赖
+                            root.wfPosVersion;      // 重排后位置变化也要重估
+                            var yy = y;
                             return yy > waterfall.contentY - 600
                                 && yy < waterfall.contentY + waterfall.height + 600;
                         }
+                        property bool loadFailed: false
                         property string imgSource: path
                             ? ("file:///" + String(path).replace(/\\/g, "/")) : ""
 
-                        Image {
-                            id: wfImg
+                        // 底部阴影(选中/悬停时才出现,弱→强)
+                        Rectangle {
+                            x: 2; y: wfCell.lift / 2 + 4
+                            width: parent.width - 4
+                            height: parent.height - 4
+                            radius: 12
+                            color: "#1f2b33"
+                            opacity: wfCell.isSel ? 0.28 : (wfMa.containsMouse ? 0.14 : 0)
+                            Behavior on opacity { NumberAnimation { duration: 150 } }
+                        }
+
+                        // 卡片本体
+                        Rectangle {
+                            id: wfCard
                             anchors.fill: parent
-                            fillMode: Image.PreserveAspectFit
-                            asynchronous: true
-                            cache: false
-                            sourceSize.width: root.wfColWidth
-                            source: parent.nearView ? parent.imgSource : ""
-                            onStatusChanged: {
-                                if (status === Image.Ready && implicitWidth > 0) {
-                                    var h = Math.round(root.wfColWidth * implicitHeight / implicitWidth);
-                                    var old = root.wfHeights[index];
-                                    if (!old || Math.abs(old - h) > 1) {
-                                        root.wfHeights[index] = h;
-                                        root.wfRelayout();
+                            radius: 10
+                            color: "#ffffff"
+                            border.width: wfCell.isSel ? 2 : 1
+                            border.color: wfCell.isSel ? "#2e8a76"
+                                     : (wfMa.containsMouse ? "#9cc3b6" : "#e8ecf1")
+                            clip: true
+
+                            transform: Translate { y: -wfCell.lift }
+
+                            Image {
+                                id: wfImg
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: true
+                                cache: false
+                                sourceSize.width: Math.round(root.wfEffColWidth)
+                                source: wfCell.nearView ? wfCell.imgSource : ""
+                                onStatusChanged: {
+                                    if (status === Image.Ready && implicitWidth > 0) {
+                                        // 显示宽 = 列宽 - 2px 边距 ×2,高按纵横比 + 边距
+                                        var h = Math.round((root.wfEffColWidth - 4)
+                                                           * implicitHeight / implicitWidth) + 4;
+                                        var old = root.wfHeights[index];
+                                        if (!old || Math.abs(old - h) > 1) {
+                                            root.wfHeights[index] = h;
+                                            root.wfRelayout();
+                                        }
+                                    } else if (status === Image.Error) {
+                                        // 索引里混着伪图片扩展名(如注册表事务
+                                        // 日志)——终态置灰,不再永远转圈
+                                        wfCell.loadFailed = true;
                                     }
                                 }
                             }
-                        }
 
-                        // 底部文件名条(选中时青瓷)
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            height: 26
-                            color: listView.currentIndex === index ? "#e8f5f0" : "#ffffff"
-                            opacity: 0.92
+                            // 加载中的浅灰提示块(解码失败显示终态图标)
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 44; height: 44; radius: 22
+                                color: "#f0f3f6"
+                                visible: wfImg.status !== Image.Ready && !wfCell.loadFailed
+                                BusyIndicator {
+                                    anchors.centerIn: parent
+                                    running: visible
+                                    implicitWidth: 26; implicitHeight: 26
+                                }
+                            }
                             Text {
-                                anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                verticalAlignment: Text.AlignVCenter
-                                text: name || ""
-                                font.pixelSize: 10
-                                color: "#59626d"
-                                elide: Text.ElideMiddle
+                                anchors.centerIn: parent
+                                visible: wfCell.loadFailed
+                                text: "×"
+                                font.pixelSize: 22
+                                color: "#c6ccd6"
                             }
                         }
 

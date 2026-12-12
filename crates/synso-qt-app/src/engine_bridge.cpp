@@ -40,6 +40,35 @@ void EngineBridge::forceForeground(QObject* win) {
 #endif
 }
 
+// 反馈轮13#5:系统 MCI 单流音频。alias 固定 synsoaudio——open 新文件
+// 前先 close,天然实现"点 B 时 A 停"。type mpegvideo 走 DirectShow/
+// 系统解码器,mp3/wma/wav/m4a/flac 都在覆盖面内。
+namespace {
+bool mciSend(const wchar_t* cmd) {
+    return mciSendStringW(cmd, nullptr, 0, nullptr) == 0;
+}
+QString mciStatus() {
+    wchar_t buf[64] = {0};
+    mciSendStringW(L"status synsoaudio mode", buf, 64, nullptr);
+    return QString::fromWCharArray(buf);
+}
+}
+
+void EngineBridge::audioPlay(const QString& path) {
+    mciSend(L"close synsoaudio");
+    const QString cmd = QStringLiteral("open \"") + path + QStringLiteral("\" type mpegvideo alias synsoaudio");
+    if (!mciSend(reinterpret_cast<const wchar_t*>(cmd.utf16()))) return;
+    mciSend(L"play synsoaudio");
+}
+
+void EngineBridge::audioPause()   { mciSend(L"pause synsoaudio"); }
+void EngineBridge::audioResume()  { mciSend(L"resume synsoaudio"); }
+void EngineBridge::audioStop()    { mciSend(L"close synsoaudio"); }
+
+bool EngineBridge::audioIsPlaying() {
+    return mciStatus().compare(QStringLiteral("playing"), Qt::CaseInsensitive) == 0;
+}
+
 static EngineBridge* s_instance = nullptr;
 
 EngineBridge* EngineBridge::instance() {

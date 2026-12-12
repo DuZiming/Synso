@@ -111,6 +111,14 @@ public:
     // requestActivate 会被 Windows 拒绝——键盘输入因此落不进输入框。
     Q_INVOKABLE void forceForeground(QObject* win);
 
+    // 反馈轮13#5:系统 MCI(winmm)单流音频——本机 Qt 未装 multimedia
+    // 模块,MCI 零新增依赖且走系统解码器。换曲=停旧播新。
+    Q_INVOKABLE void audioPlay(const QString& path);
+    Q_INVOKABLE void audioPause();
+    Q_INVOKABLE void audioResume();
+    Q_INVOKABLE void audioStop();
+    Q_INVOKABLE bool audioIsPlaying();
+
 signals:
     void statsChanged();
     void scanFinished(qint64 files, qint64 dirs);

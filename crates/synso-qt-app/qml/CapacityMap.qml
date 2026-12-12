@@ -72,10 +72,13 @@ Rectangle {
 
     // 反馈轮6#5:总览根 = 第一环物理硬盘(Get-Disk 容量规格),第二环
     // 该盘的分区(按已用容量,第三环起为盘内已索引内容)。硬盘节点名
-    // 不是路径(isDisk 标记,双击不下钻)。diskMap 未就绪/失败时回退到
-    // 按卷平铺,等 diskMapReady 到达后重组。引擎刚开时热索引未载完,
-    // 盘内子树会落空 —— 重试至多 3 次(每次 2s),仍空则按现状显示。
+    // 不是路径(isDisk 标记,双击不下钻)。引擎刚开时热索引未载完,盘内
+    // 子树会落空 —— 重试至多 3 次(每次 2s),仍空则按现状显示。
+    // 反馈轮13#4:diskMap 采集是异步 PowerShell(首次 ~1-2s)——旧实现
+    // 等不到就先画"按卷平铺"再跳硬盘环,看着像"先 C 盘又跳全部"。
+    // 现在等待期间保持加载圈,3 次(每次 2s)仍拿不到才回退平铺。
     property int compositeRetries: 0
+    property int diskMapWait: 0
     Timer {
         id: compositeRetryTimer
         interval: 2000
@@ -94,6 +97,14 @@ Rectangle {
 
         var diskMap = [];
         try { diskMap = JSON.parse(bridge.diskMapJson() || "[]"); } catch (e) { diskMap = []; }
+
+        if (diskMap.length === 0 && diskMapWait < 3) {
+            // 硬盘映射还在采集:转着圈等,不先画按卷视图(反馈轮13#4)
+            diskMapWait++;
+            mapLoading = true;
+            compositeRetryTimer.restart();
+            return;
+        }
 
         if (diskMap.length > 0) {
             // 硬盘 → 分区两层(反馈轮6#5)
@@ -218,6 +229,7 @@ Rectangle {
         function onDiskMapReady() {
             if (rootPath === "") {
                 compositeRetries = 0;
+                diskMapWait = 0;
                 mapLoading = true;
                 loadCompositeRoot();   // 出口自理 mapLoading
             }
@@ -235,6 +247,7 @@ Rectangle {
         volumeBox.model = [{ label: "全部硬盘", path: "" }].concat(volumes.map(function(v) {
             return { label: (v.label || v.path) + " (" + v.path + ")", path: v.path };
         }));
+        diskMapWait = 0;  // 每次进页重新允许等待硬盘映射
         scheduleLoad(rootPath);
     }
 
