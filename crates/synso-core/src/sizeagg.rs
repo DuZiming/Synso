@@ -246,7 +246,9 @@ pub fn build_tree_dirs(
 /// at a deep `depth` can reach hundreds of thousands of dirs — that much
 /// JSON/SVG would hang the webview. The cap turns the excess into
 /// "(other)" leaves; drilling into them refetches with a fresh budget.
-pub(crate) const MAX_TREE_NODES: usize = 20_000;
+/// 反馈轮6#6:20k 在 1.3M 行库上第 2~3 环就见 (other);100k 把吸收点
+/// 推到深处,绘制端按弧长剔除发丝段(见 CapacityMap onPaint)兜底性能。
+pub(crate) const MAX_TREE_NODES: usize = 100_000;
 
 fn build_tree_with_budget(
     hot: &HotIndex,

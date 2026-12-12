@@ -108,7 +108,7 @@ pub use volumes::VolumeInfo;
 /// [`HotIndex::synthetic`].
 pub fn search_index(hot: &HotIndex, text: &str, offset: u32, limit: u32) -> SearchResult {
     let parsed = parse_query(text);
-    query::run_parsed(hot, &parsed, offset, limit, engine::unix_now())
+    query::run_parsed(hot, &parsed, None, offset, limit, engine::unix_now())
 }
 
 /// [`search_index`], column-sorted (wave-1 Task 5): the full match set
@@ -124,7 +124,7 @@ pub fn search_index_sorted(
     limit: u32,
 ) -> SearchResult {
     let parsed = parse_query(text);
-    query::run_sorted(hot, &parsed, key, desc, offset, limit, engine::unix_now())
+    query::run_sorted(hot, &parsed, None, key, desc, offset, limit, engine::unix_now())
 }
 
 /// Error type for all synso-core operations.
