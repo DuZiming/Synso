@@ -56,6 +56,8 @@ public:
     Q_INVOKABLE void reload();
     Q_INVOKABLE bool isMemberChecked(qint64 fileId) const;
     Q_INVOKABLE void setMemberChecked(int groupRow, int memberIdx, bool checked);
+    /// 反馈轮12#2:整组一键勾选/取消(取消只影响该组)。
+    Q_INVOKABLE void setGroupAllChecked(int groupRow, bool checked);
     /// Deletes every checked id to the OS recycle bin, clears the checks,
     /// reloads, and returns the count actually deleted.
     Q_INVOKABLE int deleteChecked();

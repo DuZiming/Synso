@@ -185,6 +185,48 @@ Rectangle {
                         }
                     }
                     Item { Layout.fillWidth: true }
+
+                    // 反馈轮12#2:展开时右侧出现整组快捷勾选
+                    Rectangle {
+                        visible: expanded
+                        width: 46; height: 22; radius: 6
+                        color: selAllMa.containsMouse ? "#dff0ea" : "transparent"
+                        border.width: 1
+                        border.color: "#cfe3dc"
+                        Layout.alignment: Qt.AlignVCenter
+                        Text {
+                            anchors.centerIn: parent
+                            text: "全选"
+                            font.pixelSize: 10; color: "#1f6455"
+                        }
+                        MouseArea {
+                            id: selAllMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: dedupModel.setGroupAllChecked(index, true)
+                        }
+                    }
+                    Rectangle {
+                        visible: expanded
+                        width: 58; height: 22; radius: 6
+                        color: deselAllMa.containsMouse ? "#dff0ea" : "transparent"
+                        border.width: 1
+                        border.color: "#cfe3dc"
+                        Layout.alignment: Qt.AlignVCenter
+                        Text {
+                            anchors.centerIn: parent
+                            text: "取消全选"
+                            font.pixelSize: 10; color: "#1f6455"
+                        }
+                        MouseArea {
+                            id: deselAllMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: dedupModel.setGroupAllChecked(index, false)
+                        }
+                    }
                 }
 
                 // ── Expanded member list ──

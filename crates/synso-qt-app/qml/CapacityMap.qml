@@ -1,4 +1,4 @@
-import QtQuick
+﻿import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -34,7 +34,10 @@ Rectangle {
     property string pendingPath: "\u0000none"
     Timer {
         id: heavyLoadTimer
-        interval: 0
+        // 反馈轮12#4:0ms 只让出事件循环一拍,加载圈的绑定可能还没同
+        // 步到渲染线程,重活一开跑圈就"没出现"。60ms 保证先画出一帧
+        // 带圈圈的界面,再进同步拉取。
+        interval: 60
         onTriggered: loadTree(pendingPath === "\u0000none" ? rootPath : pendingPath)
     }
     function scheduleLoad(path) {
@@ -196,9 +199,9 @@ Rectangle {
         } catch (e) {
             volumes = [];
         }
-        volumeBox.model = volumes.map(function(v) {
+        volumeBox.model = [{ label: "全部硬盘", path: "" }].concat(volumes.map(function(v) {
             return { label: (v.label || v.path) + " (" + v.path + ")", path: v.path };
-        });
+        }));
         // 反馈轮9#8:启动不再同步拉组合根(曾把主线程堵住数秒,列表
         // 兜底计时器全被拖过点)——进本页时由 Main 调 reload() 再载。
     }
@@ -229,9 +232,9 @@ Rectangle {
         } catch (e) {
             volumes = [];
         }
-        volumeBox.model = volumes.map(function(v) {
+        volumeBox.model = [{ label: "全部硬盘", path: "" }].concat(volumes.map(function(v) {
             return { label: (v.label || v.path) + " (" + v.path + ")", path: v.path };
-        });
+        }));
         scheduleLoad(rootPath);
     }
 

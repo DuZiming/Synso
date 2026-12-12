@@ -11,6 +11,19 @@ ComboBox {
     implicitHeight: 28
     font.pixelSize: 11
 
+    // 反馈轮12#1:弹层宽度按最长选项自适应(旧=控件宽度,"跟随系统"
+    // 被截成"跟...统")。TextMetrics 量 textAt(i),文本模型和
+    // textRole 对象模型都覆盖。
+    TextMetrics { id: cbTm; font: control.font }
+    property real longestItemWidth: {
+        var w = 0;
+        for (var i = 0; i < count; i++) {
+            cbTm.text = textAt(i) || "";
+            w = Math.max(w, cbTm.advanceWidth);
+        }
+        return w;
+    }
+
     background: Rectangle {
         radius: 8
         color: control.hovered ? "#f6faf8" : "#ffffff"
@@ -68,7 +81,7 @@ ComboBox {
 
     popup: Popup {
         y: control.height + 4
-        width: control.width
+        width: Math.max(control.width, control.longestItemWidth + 40)
         padding: 6
         implicitHeight: Math.min(contentItem.implicitHeight + 12, 320)
 

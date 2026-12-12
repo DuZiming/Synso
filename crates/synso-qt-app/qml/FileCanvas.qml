@@ -14,6 +14,68 @@ Rectangle {
     // Expose the ListView's currentIndex for DetailPanel
     property alias currentRow: listView.currentIndex
 
+    // 反馈轮12#5:标题随类别——全部图片/全部视频/…(搜索态显示搜索词)
+    function scopeTitle() {
+        if (fileModel.searchMode) return "搜索: " + fileModel.query;
+        try {
+            var s = JSON.parse(fileModel.scopeJson || '{"kind":"all"}');
+            if (s.kind === "byType" && s.value) {
+                var t = s.value.t;
+                if (t === "image") return "全部图片";
+                if (t === "video") return "全部视频";
+                if (t === "audio") return "全部音频";
+                if (t === "doc") return "全部文档";
+            }
+        } catch (e) {}
+        return "全部文件";
+    }
+
+    // 反馈轮12#6:图片类别走瀑布流(非搜索排序表)
+    function scopeIsImage() {
+        try {
+            var s = JSON.parse(fileModel.scopeJson || '{"kind":"all"}');
+            return s.kind === "byType" && s.value && s.value.t === "image";
+        } catch (e) { return false; }
+    }
+
+    // ── 瀑布流布局状态(根级) ──
+    readonly property bool imageMode: scopeIsImage()
+    readonly property real wfColWidth: 220
+    property var wfHeights: ({})      // row -> 已加载图高(未加载默认 260)
+    property var wfPos: ({})          // row -> {x, y}
+    property real wfTotalHeight: 0
+    property int wfPosVersion: 0
+
+    function wfRelayout() {
+        var cols = Math.max(2, Math.floor((width - 24) / (wfColWidth + 12)));
+        var colH = [];
+        for (var c = 0; c < cols; c++) colH.push(0);
+        var n = fileModel.rowCount();
+        for (var i = 0; i < n; i++) {
+            var col = 0;
+            for (var k = 1; k < cols; k++) if (colH[k] < colH[col]) col = k;
+            var h = wfHeights[i] || 260;
+            wfPos[i] = { x: 12 + col * (wfColWidth + 12), y: colH[col] };
+            colH[col] += h + 12;
+        }
+        var maxH = 0;
+        for (var m = 0; m < cols; m++) maxH = Math.max(maxH, colH[m]);
+        wfTotalHeight = maxH + 12;
+        wfPosVersion++;
+    }
+
+    onImageModeChanged: if (imageMode) wfRelayout()
+    onWidthChanged: if (imageMode) wfRelayout()
+    Connections {
+        target: fileModel
+        function onRowsInserted() { if (root.imageMode) root.wfRelayout() }
+        function onModelReset() {
+            root.wfHeights = {};
+            root.wfPos = {};
+            if (root.imageMode) root.wfRelayout();
+        }
+    }
+
     // 反馈轮5#2:可调列宽(大小/修改时间两列,名称列吃剩余宽度)
     property real sizeColWidth: 78
     property real mtimeColWidth: 104
@@ -56,7 +118,7 @@ Rectangle {
             // 反馈轮10#3:去掉无功能的前进/后退占位按钮
 
             Text {
-                text: fileModel.searchMode ? "搜索: " + fileModel.query : "全部文件"
+                text: root.scopeTitle()
                 font.pixelSize: 14; font.bold: true
             }
             Text {
@@ -93,6 +155,7 @@ Rectangle {
             color: "#edf1f6"
             border.color: "#dbe2ec"
             border.width: 1
+            visible: !root.imageMode
 
             RowLayout {
                 anchors.fill: parent
@@ -232,6 +295,7 @@ Rectangle {
             model: fileModel
             currentIndex: -1  // 反馈轮3#3:默认不选,详情栏不出现
             boundsBehavior: Flickable.StopAtBounds
+            visible: !root.imageMode
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             onContentYChanged: {
@@ -305,6 +369,108 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     onClicked: listView.currentIndex = index
+                }
+            }
+        }
+
+        // ── 图片瀑布流(反馈轮12#6) ──
+        // 纯 QML 版:等宽多列、按各图纵横比排到最短列;缩略由
+        // sourceSize.width 限制解码成本(真·缩略图管线在后续计划)。
+        Flickable {
+            id: waterfall
+            visible: root.imageMode
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentHeight: wfContent.height
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            onContentYChanged: {
+                if (contentY + height > contentHeight - 320) {
+                    fileModel.loadMore();
+                }
+            }
+
+            Item {
+                id: wfContent
+                width: waterfall.width
+                height: root.wfTotalHeight
+
+                Repeater {
+                    model: fileModel
+
+                    delegate: Rectangle {
+                        // 位置绑定挂在 wfPosVersion 上,重排时全体刷新
+                        x: { root.wfPosVersion; var p = root.wfPos[index]; return p ? p.x : 0 }
+                        y: { root.wfPosVersion; var p = root.wfPos[index]; return p ? p.y : 0 }
+                        width: root.wfColWidth
+                        height: (root.wfHeights[index] || 260)
+                        radius: 10
+                        color: "#f4f6f9"
+                        border.color: listView.currentIndex === index ? "#2e8a76"
+                                 : (wfMa.containsMouse ? "#bcd8cf" : "#e4e8ee")
+                        border.width: 1
+                        clip: true
+
+                        // 视口 ±600px 才解码,滚远即卸载——否则分页累计
+                        // 几百张图的解码内存会一路涨上去。
+                        property bool nearView: {
+                            var yy = y;  // 触发 y/contentY 依赖
+                            return yy > waterfall.contentY - 600
+                                && yy < waterfall.contentY + waterfall.height + 600;
+                        }
+                        property string imgSource: path
+                            ? ("file:///" + String(path).replace(/\\/g, "/")) : ""
+
+                        Image {
+                            id: wfImg
+                            anchors.fill: parent
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            cache: false
+                            sourceSize.width: root.wfColWidth
+                            source: parent.nearView ? parent.imgSource : ""
+                            onStatusChanged: {
+                                if (status === Image.Ready && implicitWidth > 0) {
+                                    var h = Math.round(root.wfColWidth * implicitHeight / implicitWidth);
+                                    var old = root.wfHeights[index];
+                                    if (!old || Math.abs(old - h) > 1) {
+                                        root.wfHeights[index] = h;
+                                        root.wfRelayout();
+                                    }
+                                }
+                            }
+                        }
+
+                        // 底部文件名条(选中时青瓷)
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 26
+                            color: listView.currentIndex === index ? "#e8f5f0" : "#ffffff"
+                            opacity: 0.92
+                            Text {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                verticalAlignment: Text.AlignVCenter
+                                text: name || ""
+                                font.pixelSize: 10
+                                color: "#59626d"
+                                elide: Text.ElideMiddle
+                            }
+                        }
+
+                        MouseArea {
+                            id: wfMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: listView.currentIndex = index
+                        }
+                    }
                 }
             }
         }

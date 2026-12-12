@@ -142,6 +142,27 @@ void DedupModel::setMemberChecked(int groupRow, int memberIdx, bool checked) {
     emit checkedChanged();
 }
 
+// 反馈轮12#2:整组一键勾选/取消——展开卡右侧快捷按钮用。
+// 勾选收全组成员;取消只清本组的,别组的勾选不受影响。
+void DedupModel::setGroupAllChecked(int groupRow, bool checked) {
+    if (groupRow < 0 || groupRow >= m_groups.size()) return;
+    const auto& members = m_groups[groupRow].members;
+    bool changed = false;
+    for (int i = 0; i < members.size(); i++) {
+        const QJsonObject m = members[i].toObject();
+        const qint64 id = m["id"].toInteger();
+        if (checked) {
+            if (!m_checked.contains(id)) {
+                m_checked.insert(id, m["size"].toInteger());
+                changed = true;
+            }
+        } else if (m_checked.remove(id) > 0) {
+            changed = true;
+        }
+    }
+    if (changed) emit checkedChanged();
+}
+
 int DedupModel::deleteChecked() {
     auto* bridge = EngineBridge::instance();
     if (!bridge || m_checked.isEmpty()) return 0;
