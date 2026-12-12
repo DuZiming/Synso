@@ -86,104 +86,123 @@ Rectangle {
             }
         }
 
-        Rectangle { height: 1; Layout.fillWidth: true; color: "#e8e8e8" }
-
         // ── Column headers (click to sort) ──
         // 反馈轮5#1:三态循环 不排序(-1) → 升 → 降 → 不排序。默认只有
         // 修改时间是倒序,其他列都是不排序。搜索模式下 -1 = 相关度。
         // 反馈轮5#2:大小/修改时间两列可拖左缘调宽。
-        RowLayout {
+        // 反馈轮6#10:表头做成浅底圆角条,分格悬停/激活高亮,不再平淡。
+        Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 26
-            spacing: 0
+            Layout.preferredHeight: 32
+            Layout.topMargin: 6
+            Layout.bottomMargin: 6
+            radius: 8
+            color: "#f4f6f9"
+            border.color: "#e8ecf1"
+            border.width: 1
 
-            component SortHeader : Item {
-                id: hdr
-                property string label
-                property int key
-                property real colWidth: -1
-                readonly property int activeKey: fileModel.searchMode
-                    ? fileModel.searchSortKey : fileModel.sortKey
-                readonly property bool activeDesc: fileModel.searchMode
-                    ? fileModel.searchSortDesc : fileModel.sortDesc
-                implicitWidth: colWidth > 0 ? colWidth : hdrTxt.implicitWidth + arrowTxt.implicitWidth + 22
-                height: 26
+            RowLayout {
+                anchors.fill: parent
+                spacing: 0
 
-                signal widthDragged(real dx)
+                component SortHeader : Item {
+                    id: hdr
+                    property string label
+                    property int key
+                    property real colWidth: -1
+                    readonly property int activeKey: fileModel.searchMode
+                        ? fileModel.searchSortKey : fileModel.sortKey
+                    readonly property bool activeDesc: fileModel.searchMode
+                        ? fileModel.searchSortDesc : fileModel.sortDesc
+                    implicitWidth: colWidth > 0 ? colWidth : hdrTxt.implicitWidth + arrowTxt.implicitWidth + 26
+                    height: 32
 
-                Text {
-                    id: hdrTxt
-                    anchors.left: parent.left
-                    anchors.leftMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: hdr.label
-                    font.pixelSize: 10
-                    color: hdr.activeKey === hdr.key ? "#2e8a76" : "#8b95a0"
-                    font.bold: hdr.activeKey === hdr.key
-                }
-                Text {
-                    id: arrowTxt
-                    anchors.right: parent.right
-                    anchors.rightMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: hdr.activeKey === hdr.key
-                          ? (hdr.activeDesc ? "▼" : "▲") : ""
-                    font.pixelSize: 8
-                    color: "#2e8a76"
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        var inSearch = fileModel.searchMode;
-                        function set(k, d) {
-                            if (inSearch) {
-                                fileModel.searchSortKey = k;
-                                fileModel.searchSortDesc = d;
+                    signal widthDragged(real dx)
+
+                    // 分格底色:激活列青瓷浅底,悬停浅灰底(反馈轮6#10)
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        radius: 6
+                        color: hdr.activeKey === hdr.key ? "#e3f0ea"
+                             : (hdrMa.containsMouse ? "#eaf0f5" : "transparent")
+                    }
+                    Text {
+                        id: hdrTxt
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: hdr.label
+                        font.pixelSize: 10
+                        color: hdr.activeKey === hdr.key ? "#1f6455" : "#59626d"
+                        font.bold: hdr.activeKey === hdr.key
+                    }
+                    Text {
+                        id: arrowTxt
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: hdr.activeKey === hdr.key
+                              ? (hdr.activeDesc ? "▼" : "▲") : ""
+                        font.pixelSize: 8
+                        color: "#2e8a76"
+                    }
+                    MouseArea {
+                        id: hdrMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            var inSearch = fileModel.searchMode;
+                            function set(k, d) {
+                                if (inSearch) {
+                                    fileModel.searchSortKey = k;
+                                    fileModel.searchSortDesc = d;
+                                } else {
+                                    fileModel.sortKey = k;
+                                    fileModel.sortDesc = d;
+                                }
+                            }
+                            if (hdr.activeKey !== hdr.key) {
+                                // 首次点击:名称升序,其他降序
+                                set(hdr.key, hdr.key !== 0);
+                            } else if (!hdr.activeDesc) {
+                                set(hdr.key, true);       // 升 → 降
                             } else {
-                                fileModel.sortKey = k;
-                                fileModel.sortDesc = d;
+                                set(-1, false);           // 降 → 不排序
                             }
                         }
-                        if (hdr.activeKey !== hdr.key) {
-                            // 首次点击:名称升序,其他降序
-                            set(hdr.key, hdr.key !== 0);
-                        } else if (!hdr.activeDesc) {
-                            set(hdr.key, true);       // 升 → 降
-                        } else {
-                            set(-1, false);           // 降 → 不排序
+                    }
+                    // 左缘拖动调宽条(反馈轮5#2)
+                    MouseArea {
+                        visible: hdr.colWidth > 0
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 8
+                        hoverEnabled: true
+                        cursorShape: Qt.SizeHorCursor
+                        property real lastX: 0
+                        onPressed: function(mouse) { lastX = mouse.x; }
+                        onPositionChanged: function(mouse) {
+                            if (!pressed) return;
+                            hdr.widthDragged(mouse.x - lastX);
+                            lastX = mouse.x;
                         }
                     }
                 }
-                // 左缘拖动调宽条(反馈轮5#2)
-                MouseArea {
-                    visible: hdr.colWidth > 0
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: 8
-                    hoverEnabled: true
-                    cursorShape: Qt.SizeHorCursor
-                    property real lastX: 0
-                    onPressed: function(mouse) { lastX = mouse.x; }
-                    onPositionChanged: function(mouse) {
-                        if (!pressed) return;
-                        hdr.widthDragged(mouse.x - lastX);
-                        lastX = mouse.x;
-                    }
-                }
-            }
 
-            SortHeader { label: "文件名"; key: 0; Layout.fillWidth: true }
-            SortHeader {
-                label: "大小"; key: 2
-                colWidth: root.sizeColWidth
-                onWidthDragged: root.sizeColWidth = Math.max(54, root.sizeColWidth - dx)
-            }
-            SortHeader {
-                label: "修改时间"; key: 3
-                colWidth: root.mtimeColWidth
-                onWidthDragged: root.mtimeColWidth = Math.max(84, root.mtimeColWidth - dx)
+                SortHeader { label: "文件名"; key: 0; Layout.fillWidth: true }
+                SortHeader {
+                    label: "大小"; key: 2
+                    colWidth: root.sizeColWidth
+                    onWidthDragged: root.sizeColWidth = Math.max(54, root.sizeColWidth - dx)
+                }
+                SortHeader {
+                    label: "修改时间"; key: 3
+                    colWidth: root.mtimeColWidth
+                    onWidthDragged: root.mtimeColWidth = Math.max(84, root.mtimeColWidth - dx)
+                }
             }
         }
 

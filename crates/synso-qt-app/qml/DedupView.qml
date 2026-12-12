@@ -58,43 +58,43 @@ Rectangle {
             clip: true
             model: dedupModel
             boundsBehavior: Flickable.StopAtBounds
-            spacing: 4
+            spacing: 6
+            topMargin: 8
+            bottomMargin: 8
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             delegate: Rectangle {
                 id: groupCard
                 width: groupList.width
 
-                // 反馈轮4#9:计算式高度——组头固定 44、成员行固定 32,
-                // 不再依赖子项 implicit 高度链(同名组曾整片挤成一条)。
+                // 反馈轮4#9:计算式高度——组头固定 38(反馈轮6#8:原
+                // 44 显高、文字沉底)、成员行固定 32,不依赖子项 implicit 链。
                 readonly property var memberArray: members || []
                 readonly property string groupKey: groupName ? groupName : ("#" + groupHash)
                 readonly property bool full: !!root.showAllMap[groupKey]
                 readonly property int shownCount: full ? memberArray.length
                                                        : Math.min(memberArray.length, 50)
                 height: expanded
-                        ? 44 + shownCount * 32 + (memberArray.length > shownCount ? 32 : 0) + 4
-                        : 44
+                        ? 38 + shownCount * 32 + (memberArray.length > shownCount ? 32 : 0) + 4
+                        : 38
 
                 radius: 9
-                color: expanded ? Qt.rgba(1, 1, 1, 0.9) : "#f8f9fa"
-                border.color: expanded || cardHover.hovered ? "#2e8a76" : "#e8e8e8"
+                // 反馈轮6#8:纯白卡 + 明确描边,和玻璃底拉开层次。
+                color: "#ffffff"
+                border.color: expanded ? "#2e8a76"
+                            : (cardHover.hovered ? "#bcd8cf" : "#dfe3e9")
                 border.width: 1
                 clip: true
 
-                // Hover lift (B2 §4: the card picks up 2px)
+                // 悬停只换描边色(反馈轮6#8:上移 Translate 会把首卡
+                // 顶缘裁进 ListView 的 clip 区,也是"顶部被遮挡"的来源)。
                 HoverHandler { id: cardHover }
-                transform: Translate {
-                    y: cardHover.hovered && !expanded ? -2 : 0
-                    Behavior on y { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-                }
 
-                // ── Group header(固定高 44) ──
+                // ── Group header(固定高 38,内容垂直居中) ──
                 RowLayout {
                     id: groupHeader
-                    anchors { top: parent.top; left: parent.left; right: parent.right }
-                    height: 44
-                    anchors.margins: 8
+                    anchors { left: parent.left; right: parent.right; margins: 8 }
+                    anchors.verticalCenter: parent.verticalCenter
                     spacing: 10
 
                     Text {
@@ -141,7 +141,7 @@ Rectangle {
                     id: memberList
                     property int groupRow: index
                     anchors { top: parent.top; left: parent.left; right: parent.right }
-                    anchors.topMargin: 44
+                    anchors.topMargin: 38
                     anchors.leftMargin: 28
                     anchors.rightMargin: 8
                     visible: expanded
@@ -236,8 +236,10 @@ Rectangle {
                     }
                 }
 
+                // 点组头整条 38px 带(不只文字行)切换展开
                 MouseArea {
-                    anchors.fill: groupHeader
+                    anchors { top: parent.top; left: parent.left; right: parent.right }
+                    height: 38
                     onClicked: dedupModel.toggleExpanded(index)
                 }
             }
