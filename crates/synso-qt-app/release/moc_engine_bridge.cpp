@@ -75,6 +75,7 @@ static constexpr auto qt_meta_stringdata_ZN12EngineBridgeE = QtMocHelpers::strin
     "quickCopyPath",
     "refreshStats",
     "railCountsList",
+    "searchCountsList",
     "diskMapJson",
     "forceForeground",
     "win",
@@ -97,39 +98,40 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-      23,   14, // methods
-       8,  207, // properties
+      24,   14, // methods
+       8,  216, // properties
        0,    0, // enums/sets
        0,    0, // constructors
        0,       // flags
        7,       // signalCount
 
  // signals: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,  152,    2, 0x06,    9 /* Public */,
-       3,    2,  153,    2, 0x06,   10 /* Public */,
-       6,    2,  158,    2, 0x06,   13 /* Public */,
-       9,    1,  163,    2, 0x06,   16 /* Public */,
-      11,    0,  166,    2, 0x06,   18 /* Public */,
-      12,    0,  167,    2, 0x06,   19 /* Public */,
-      13,    0,  168,    2, 0x06,   20 /* Public */,
+       1,    0,  158,    2, 0x06,    9 /* Public */,
+       3,    2,  159,    2, 0x06,   10 /* Public */,
+       6,    2,  164,    2, 0x06,   13 /* Public */,
+       9,    1,  169,    2, 0x06,   16 /* Public */,
+      11,    0,  172,    2, 0x06,   18 /* Public */,
+      12,    0,  173,    2, 0x06,   19 /* Public */,
+      13,    0,  174,    2, 0x06,   20 /* Public */,
 
  // methods: name, argc, parameters, tag, flags, initial metatype offsets
-      14,    0,  169,    2, 0x02,   21 /* Public */,
-      15,    0,  170,    2, 0x02,   22 /* Public */,
-      16,    1,  171,    2, 0x02,   23 /* Public */,
-      19,    2,  174,    2, 0x02,   25 /* Public */,
-      22,    0,  179,    2, 0x02,   28 /* Public */,
-      23,    0,  180,    2, 0x02,   29 /* Public */,
-      24,    1,  181,    2, 0x02,   30 /* Public */,
-      26,    2,  184,    2, 0x02,   32 /* Public */,
-      29,    1,  189,    2, 0x02,   35 /* Public */,
-      31,    1,  192,    2, 0x02,   37 /* Public */,
-      33,    1,  195,    2, 0x02,   39 /* Public */,
-      34,    1,  198,    2, 0x02,   41 /* Public */,
-      35,    0,  201,    2, 0x02,   43 /* Public */,
-      36,    0,  202,    2, 0x02,   44 /* Public */,
-      37,    0,  203,    2, 0x02,   45 /* Public */,
-      38,    1,  204,    2, 0x02,   46 /* Public */,
+      14,    0,  175,    2, 0x02,   21 /* Public */,
+      15,    0,  176,    2, 0x02,   22 /* Public */,
+      16,    1,  177,    2, 0x02,   23 /* Public */,
+      19,    2,  180,    2, 0x02,   25 /* Public */,
+      22,    0,  185,    2, 0x02,   28 /* Public */,
+      23,    0,  186,    2, 0x02,   29 /* Public */,
+      24,    1,  187,    2, 0x02,   30 /* Public */,
+      26,    2,  190,    2, 0x02,   32 /* Public */,
+      29,    1,  195,    2, 0x02,   35 /* Public */,
+      31,    1,  198,    2, 0x02,   37 /* Public */,
+      33,    1,  201,    2, 0x02,   39 /* Public */,
+      34,    1,  204,    2, 0x02,   41 /* Public */,
+      35,    0,  207,    2, 0x02,   43 /* Public */,
+      36,    0,  208,    2, 0x02,   44 /* Public */,
+      37,    1,  209,    2, 0x02,   45 /* Public */,
+      38,    0,  212,    2, 0x02,   47 /* Public */,
+      39,    1,  213,    2, 0x02,   48 /* Public */,
 
  // signals: parameters
     QMetaType::Void,
@@ -155,18 +157,19 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
     QMetaType::Void, QMetaType::LongLong,   32,
     QMetaType::Void,
     0x80000000 | 17,
+    0x80000000 | 17, QMetaType::QString,   30,
     QMetaType::QString,
-    QMetaType::Void, QMetaType::QObjectStar,   39,
+    QMetaType::Void, QMetaType::QObjectStar,   40,
 
  // properties: name, type, flags, notifyId, revision
-      40, QMetaType::LongLong, 0x00015001, uint(0), 0,
       41, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      42, QMetaType::QString, 0x00015001, uint(0), 0,
+      42, QMetaType::LongLong, 0x00015001, uint(0), 0,
       43, QMetaType::QString, 0x00015001, uint(0), 0,
       44, QMetaType::QString, 0x00015001, uint(0), 0,
-      45, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      45, QMetaType::QString, 0x00015001, uint(0), 0,
       46, QMetaType::LongLong, 0x00015001, uint(0), 0,
       47, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      48, QMetaType::LongLong, 0x00015001, uint(0), 0,
 
        0        // eod
 };
@@ -253,6 +256,9 @@ Q_CONSTINIT const QMetaObject EngineBridge::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'railCountsList'
         QtPrivate::TypeAndForceComplete<QList<qint64>, std::false_type>,
+        // method 'searchCountsList'
+        QtPrivate::TypeAndForceComplete<QList<qint64>, std::false_type>,
+        QtPrivate::TypeAndForceComplete<const QString &, std::false_type>,
         // method 'diskMapJson'
         QtPrivate::TypeAndForceComplete<QString, std::false_type>,
         // method 'forceForeground'
@@ -296,9 +302,11 @@ void EngineBridge::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id
         case 19: _t->refreshStats(); break;
         case 20: { QList<qint64> _r = _t->railCountsList();
             if (_a[0]) *reinterpret_cast< QList<qint64>*>(_a[0]) = std::move(_r); }  break;
-        case 21: { QString _r = _t->diskMapJson();
+        case 21: { QList<qint64> _r = _t->searchCountsList((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
+            if (_a[0]) *reinterpret_cast< QList<qint64>*>(_a[0]) = std::move(_r); }  break;
+        case 22: { QString _r = _t->diskMapJson();
             if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
-        case 22: _t->forceForeground((*reinterpret_cast< std::add_pointer_t<QObject*>>(_a[1]))); break;
+        case 23: _t->forceForeground((*reinterpret_cast< std::add_pointer_t<QObject*>>(_a[1]))); break;
         default: ;
         }
     }
@@ -401,14 +409,14 @@ int EngineBridge::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 23)
+        if (_id < 24)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 23;
+        _id -= 24;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 23)
+        if (_id < 24)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 23;
+        _id -= 24;
     }
     if (_c == QMetaObject::ReadProperty || _c == QMetaObject::WriteProperty
             || _c == QMetaObject::ResetProperty || _c == QMetaObject::BindableProperty
