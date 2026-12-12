@@ -92,6 +92,16 @@ public:
     // Callable from QML (the status bar's popup + timer refresh).
     Q_INVOKABLE void refreshStats();
 
+    // 反馈轮6#2:五联分类计数(全部/图片/视频/音频/文档)——synso_
+    // rail_counts 的一次 QML 可调用包装,左栏各类角标用。
+    Q_INVOKABLE QList<qint64> railCountsList();
+
+    // 反馈轮6#5:物理硬盘 → 分区映射(JSON:[{name,size,partitions:
+    // ["C:\\",…]}])。首次调用为空并异步启动 PowerShell 采集,完成后
+    // diskMapReady 再发;容量图据此画"第一环=硬盘,第二环=分区"。
+    Q_INVOKABLE QString diskMapJson();
+    void ensureDiskMapFetched();
+
 signals:
     void statsChanged();
     void scanFinished(qint64 files, qint64 dirs);
@@ -100,6 +110,8 @@ signals:
     void filesChanged();
     /// Double-Ctrl summon (event 6) — the quick window shows on it.
     void quickInvoke();
+    /// 物理硬盘→分区映射就绪(异步 PowerShell 采集完成)。
+    void diskMapReady();
 
 private:
     static void onRustEvent(int32_t type, const char* payload);
@@ -107,4 +119,6 @@ private:
     SynsoEngineHandle* m_handle = nullptr;
     friend class DedupModel;
     SynsoLibraryStatsC m_stats = {};
+    QString m_diskMapJson;          // async-filled, see diskMapJson()
+    bool m_diskMapFetched = false;
 };

@@ -263,3 +263,56 @@ QString EngineBridge::lastScanText() const {
     QDateTime dt = QDateTime::fromSecsSinceEpoch(m_stats.last_scan_at);
     return dt.toString("yyyy-MM-dd hh:mm");
 }
+
+// ── 反馈轮6#2:五联分类计数 ──
+
+QList<qint64> EngineBridge::railCountsList() {
+    QList<qint64> out {0, 0, 0, 0, 0};
+    if (!m_handle) return out;
+    if (int64_t* counts = synso_rail_counts(m_handle)) {
+        for (int i = 0; i < 5; i++) out[i] = counts[i];
+        synso_free_i64_array(counts);
+    }
+    return out;
+}
+
+// ── 反馈轮6#5:物理硬盘 → 分区映射 ──
+
+QString EngineBridge::diskMapJson() {
+    ensureDiskMapFetched();
+    return m_diskMapJson;
+}
+
+void EngineBridge::ensureDiskMapFetched() {
+    if (m_diskMapFetched) return;
+    m_diskMapFetched = true;
+    // Get-Disk/Get-Partition 一次采集(非管理员可用),UTF-8 输出。
+    // 失败(无 PowerShell/超时)重置标志,下次 diskMapJson 再试;连续
+    // 失败则停留在空映射——QML 回退到按卷平铺。
+    auto* proc = new QProcess(this);
+    connect(proc, &QProcess::finished, this, [this, proc](int code, QProcess::ExitStatus) {
+        proc->deleteLater();
+        QString out = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+        if (code != 0 || out.isEmpty()) {
+            m_diskMapFetched = false;  // 下次进入容量页重试
+            return;
+        }
+        // ConvertTo-Json 对单元素管道输出 "{...}" 而非 "[{...}]" —— 包一层。
+        if (out.startsWith(QLatin1Char('{'))) out = QStringLiteral("[") + out + QStringLiteral("]");
+        m_diskMapJson = out;
+        emit diskMapReady();
+    });
+    connect(proc, &QProcess::errorOccurred, this, [this, proc]() {
+        proc->deleteLater();
+        m_diskMapFetched = false;  // 启动失败同样允许下次重试
+    });
+    proc->start(QStringLiteral("powershell"),
+                {QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                 QStringLiteral("-Command"),
+                 QStringLiteral("[Console]::OutputEncoding=[Text.Encoding]::UTF8; ")
+                 + QStringLiteral("Get-Disk | ForEach-Object { [pscustomobject]@{ ")
+                 + QStringLiteral("name = ($_.FriendlyName + ' ' + [math]::Round($_.Size/1GB,1).ToString() + 'GB'); ")
+                 + QStringLiteral("size = [uint64]$_.Size; ")
+                 + QStringLiteral("partitions = @((Get-Partition -DiskNumber $_.Number -ErrorAction SilentlyContinue | ")
+                 + QStringLiteral("Where-Object DriveLetter | ForEach-Object { \"$($_.DriveLetter):\\\" })) } } | ConvertTo-Json -Compress")});
+}

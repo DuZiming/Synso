@@ -102,8 +102,8 @@ int FileModel::rowCount(const QModelIndex& parent) const {
 }
 
 void FileModel::loadMore() {
+    if (m_visible >= m_total) return;  // everything already exposed
     const int oldCount = rowCount({});
-    if (oldCount >= static_cast<int>(qMin<qint64>(m_visible, m_total))) return;
     const int newCount = static_cast<int>(
         qMin<qint64>(m_visible + PAGE_STEP, m_total));
     if (newCount <= oldCount) return;
