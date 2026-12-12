@@ -140,11 +140,16 @@ Rectangle {
         }
 
         // ── Virtual-scrolling file list ──
+        // Lazy by design: rowCount is the full count, data() fetches
+        // 200-row windows (ensureCached) as rows become visible; the
+        // cacheBuffer pre-renders ahead so hitting the bottom appends
+        // the next batch without blank rows.
         ListView {
             id: listView
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
+            cacheBuffer: 600
             model: fileModel
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }

@@ -75,8 +75,8 @@ private:
 
     QString m_scopeJson = "{\"kind\":\"all\"}";
     QString m_query;
-    int m_sortKey = 1; // Path
-    bool m_sortDesc = false;
+    int m_sortKey = 3; // Mtime — 库页默认最新在前(2026-12-12 反馈#4)
+    bool m_sortDesc = true;
     int m_searchSortKey = -1; // relevance
     bool m_searchSortDesc = false;
     qint64 m_total = 0;
