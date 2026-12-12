@@ -14,6 +14,21 @@ Rectangle {
     // Expose the ListView's currentIndex for DetailPanel
     property alias currentRow: listView.currentIndex
 
+    // 反馈轮4#3:启动竞态兜底——若引擎 filesChanged 在列表就绪前错过,
+    // 列表会一直空白;延迟两次重拉(引擎慢启动/首开 DB 忙时覆盖)。
+    Timer {
+        interval: 1500
+        running: true
+        repeat: false
+        onTriggered: if (fileModel.totalCount === 0) fileModel.reload()
+    }
+    Timer {
+        interval: 4500
+        running: true
+        repeat: false
+        onTriggered: if (fileModel.totalCount === 0) fileModel.reload()
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 8
