@@ -251,7 +251,7 @@ fn tighten_bound(
 /// while loading, and a cold index holds no data anyway.
 #[cfg(test)]
 pub(crate) fn run(hot: &HotIndex, text: &str, offset: u32, limit: u32, now: i64) -> SearchResult {
-    run_parsed(hot, &parse_query(text), offset, limit, now)
+    run_parsed(hot, &parse_query(text), None, offset, limit, now)
 }
 
 /// [`run_parsed`] with a total ordering instead of relevance: the FULL
@@ -265,6 +265,7 @@ pub(crate) fn run(hot: &HotIndex, text: &str, offset: u32, limit: u32, now: i64)
 pub(crate) fn run_sorted(
     hot: &HotIndex,
     q: &ParsedQuery,
+    scope: Option<&crate::browse::BrowseScope>,
     key: crate::browse::BrowseSortKey,
     desc: bool,
     offset: u32,
@@ -291,6 +292,11 @@ pub(crate) fn run_sorted(
         if !passes_filters(hot, q, ext_id, &path_filter, slot) {
             continue;
         }
+        if let Some(sc) = scope {
+            if !crate::browse::slot_in_scope(hot, slot, sc) {
+                continue;
+            }
+        }
         if !words.is_empty() && classify_words(hot, slot, &prepared).is_none() {
             continue;
         }
@@ -307,6 +313,9 @@ pub(crate) fn run_sorted(
             crate::browse::BrowseSortKey::Name | crate::browse::BrowseSortKey::Path => {
                 hot.name_lower(a).cmp(hot.name_lower(b))
             }
+            // "不排序" never reaches the sorted path (relevance mode
+            // serves it); keep the natural order if it ever does.
+            crate::browse::BrowseSortKey::None => std::cmp::Ordering::Equal,
         };
         let primary = if desc { primary.reverse() } else { primary };
         primary.then(a.cmp(&b))
@@ -326,6 +335,7 @@ pub(crate) fn run_sorted(
 pub(crate) fn run_parsed(
     hot: &HotIndex,
     q: &ParsedQuery,
+    scope: Option<&crate::browse::BrowseScope>,
     offset: u32,
     limit: u32,
     now: i64,
@@ -351,9 +361,9 @@ pub(crate) fn run_parsed(
     // EVERY free-text word to hit the name or a pinyin key (AND).
     let words: Vec<String> = q.text.split_whitespace().map(str::to_lowercase).collect();
     let (total, ranked) = if words.is_empty() {
-        recent_slots(hot, q, ext_id, &path_filter, offset, limit)
+        recent_slots(hot, q, scope, ext_id, &path_filter, offset, limit)
     } else {
-        match_slots(hot, q, ext_id, &path_filter, &words, now, offset, limit)
+        match_slots(hot, q, scope, ext_id, &path_filter, &words, now, offset, limit)
     };
     SearchResult {
         total,
@@ -610,6 +620,7 @@ impl<'w> PreparedWord<'w> {
 fn match_slots(
     hot: &HotIndex,
     q: &ParsedQuery,
+    scope: Option<&crate::browse::BrowseScope>,
     ext_id: Option<i64>,
     path_filter: &PathFilter,
     words: &[String],
@@ -630,6 +641,11 @@ fn match_slots(
     for slot in 0..hot.slot_count() {
         if !passes_filters(hot, q, ext_id, path_filter, slot) {
             continue;
+        }
+        if let Some(sc) = scope {
+            if !crate::browse::slot_in_scope(hot, slot, sc) {
+                continue;
+            }
         }
         let Some(class) = classify_words(hot, slot, &prepared) else {
             continue;
@@ -729,6 +745,7 @@ struct Recent {
 fn recent_slots(
     hot: &HotIndex,
     q: &ParsedQuery,
+    scope: Option<&crate::browse::BrowseScope>,
     ext_id: Option<i64>,
     path_filter: &PathFilter,
     offset: u32,
@@ -741,6 +758,11 @@ fn recent_slots(
     for slot in 0..hot.slot_count() {
         if !passes_filters(hot, q, ext_id, path_filter, slot) {
             continue;
+        }
+        if let Some(sc) = scope {
+            if !crate::browse::slot_in_scope(hot, slot, sc) {
+                continue;
+            }
         }
         total += 1;
         insert_top_k(

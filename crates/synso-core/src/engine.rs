@@ -984,7 +984,7 @@ impl Engine {
     ) -> SearchResult {
         let parsed = query::parse_query(text);
         let hot = read_unpoisoned(&self.hot);
-        query::run_sorted(&hot, &parsed, key, desc, offset, limit, unix_now())
+        query::run_sorted(&hot, &parsed, None, key, desc, offset, limit, unix_now())
     }
 
     /// Sorted, paged library enumeration for the browser home (v1 UI
@@ -1077,7 +1077,36 @@ impl Engine {
     /// BEFORE ranking and classification; ranking itself is unchanged.
     pub fn search_parsed(&self, q: &ParsedQuery, offset: u32, limit: u32) -> SearchResult {
         let hot = read_unpoisoned(&self.hot);
-        query::run_parsed(&hot, q, offset, limit, unix_now())
+        query::run_parsed(&hot, q, None, offset, limit, unix_now())
+    }
+
+    /// 反馈轮5#4: scoped search — the SAME bucket predicate the browse
+    /// views use (全部/图片/视频/音频/文档), applied to the query match
+    /// set before ranking, so switching the rail category re-filters the
+    /// current search instead of ignoring it. `scope_json` follows the
+    /// browse scope spelling; anything unparseable falls back to `All`.
+    pub fn search_scoped(&self, text: &str, scope_json: &str, offset: u32, limit: u32) -> SearchResult {
+        let scope = crate::browse::parse_scope(scope_json);
+        let parsed = query::parse_query(text);
+        let hot = read_unpoisoned(&self.hot);
+        query::run_parsed(&hot, &parsed, Some(&scope), offset, limit, unix_now())
+    }
+
+    /// [`Engine::search_scoped`], column-sorted (the search view's header
+    /// sorts page correctly at any depth).
+    pub fn search_sorted_scoped(
+        &self,
+        text: &str,
+        scope_json: &str,
+        key: BrowseSortKey,
+        desc: bool,
+        offset: u32,
+        limit: u32,
+    ) -> SearchResult {
+        let scope = crate::browse::parse_scope(scope_json);
+        let parsed = query::parse_query(text);
+        let hot = read_unpoisoned(&self.hot);
+        query::run_sorted(&hot, &parsed, Some(&scope), key, desc, offset, limit, unix_now())
     }
 
     // ---------------- Task 9: dedup state machine ------------------------
