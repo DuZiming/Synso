@@ -90,15 +90,16 @@ Rectangle {
         // 反馈轮5#1:三态循环 不排序(-1) → 升 → 降 → 不排序。默认只有
         // 修改时间是倒序,其他列都是不排序。搜索模式下 -1 = 相关度。
         // 反馈轮5#2:大小/修改时间两列可拖左缘调宽。
-        // 反馈轮6#10:表头做成浅底圆角条,分格悬停/激活高亮,不再平淡。
+        // 反馈轮7#2:表头条与工具栏拉开 12px,底色加深到 #edf1f6、字重
+        // 加大——上一轮 #f4f6f9 在白玻璃底上几乎看不出变化。
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 32
-            Layout.topMargin: 6
-            Layout.bottomMargin: 6
+            Layout.preferredHeight: 36
+            Layout.topMargin: 12
+            Layout.bottomMargin: 8
             radius: 8
-            color: "#f4f6f9"
-            border.color: "#e8ecf1"
+            color: "#edf1f6"
+            border.color: "#dbe2ec"
             border.width: 1
 
             RowLayout {
@@ -114,18 +115,18 @@ Rectangle {
                         ? fileModel.searchSortKey : fileModel.sortKey
                     readonly property bool activeDesc: fileModel.searchMode
                         ? fileModel.searchSortDesc : fileModel.sortDesc
-                    implicitWidth: colWidth > 0 ? colWidth : hdrTxt.implicitWidth + arrowTxt.implicitWidth + 26
-                    height: 32
+                    implicitWidth: colWidth > 0 ? colWidth : hdrTxt.implicitWidth + arrowTxt.implicitWidth + 30
+                    height: 36
 
                     signal widthDragged(real dx)
 
-                    // 分格底色:激活列青瓷浅底,悬停浅灰底(反馈轮6#10)
+                    // 分格底色:激活列青瓷浅底,悬停浅灰底
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: 2
                         radius: 6
-                        color: hdr.activeKey === hdr.key ? "#e3f0ea"
-                             : (hdrMa.containsMouse ? "#eaf0f5" : "transparent")
+                        color: hdr.activeKey === hdr.key ? "#dcece6"
+                             : (hdrMa.containsMouse ? "#e2e8f1" : "transparent")
                     }
                     Text {
                         id: hdrTxt
@@ -133,9 +134,10 @@ Rectangle {
                         anchors.leftMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
                         text: hdr.label
-                        font.pixelSize: 10
-                        color: hdr.activeKey === hdr.key ? "#1f6455" : "#59626d"
-                        font.bold: hdr.activeKey === hdr.key
+                        font.pixelSize: 11
+                        font.bold: true
+                        color: hdr.activeKey === hdr.key ? "#1f6455" : "#4a5560"
+                        font.letterSpacing: 0.5
                     }
                     Text {
                         id: arrowTxt

@@ -100,6 +100,8 @@ ApplicationWindow {
                         Layout.preferredWidth: canvas.currentRow >= 0 ? 220 : 0
                         Layout.fillHeight: true
                         selectedRow: canvas.currentRow
+                        // 反馈轮7#4:X 关闭 = 清空选中,侧栏收回
+                        onCloseRequested: canvas.currentRow = -1
                     }
                 }
 

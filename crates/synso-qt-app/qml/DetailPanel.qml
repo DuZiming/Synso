@@ -3,7 +3,8 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // DetailPanel: right sidebar showing the selected file's metadata.
-// Glass-panel aesthetic with pin (collapse) button.
+// 反馈轮7#4:取消"固定/取消固定"两态——只留一个 X,点了关掉侧栏
+// 并清空列表选中(恢复到未弹出的样子)。
 
 Rectangle {
     id: root
@@ -12,9 +13,11 @@ Rectangle {
     border.color: "#e0e0e0"
     border.width: 1
 
+    // X 按下 → Main.qml 清 canvas.currentRow,面板随 visible 绑定收起
+    signal closeRequested()
+
     // Set from Main.qml when the FileCanvas selection changes
     property int selectedRow: -1
-    property bool pinned: true
 
     onSelectedRowChanged: updateDetail()
     onVisibleChanged: if (visible) updateDetail()
@@ -37,16 +40,6 @@ Rectangle {
     property string dTime: ""
     property string dDir: ""
 
-    // ── Collapsed state (thin edge strip) ──
-    states: [
-        State {
-            name: "collapsed"
-            when: !pinned
-            PropertyChanges { target: contentCol; visible: false }
-            PropertyChanges { target: root; width: 18; color: Qt.rgba(1, 1, 1, 0.5); radius: 6 }
-        }
-    ]
-
     // ── Content ──
     ColumnLayout {
         id: contentCol
@@ -54,7 +47,7 @@ Rectangle {
         anchors.margins: 12
         spacing: 6
 
-        // Header + pin
+        // Header + close (反馈轮7#4:X 取代固定/取消固定)
         RowLayout {
             Layout.fillWidth: true
             Text {
@@ -62,13 +55,22 @@ Rectangle {
                 font.pixelSize: 13; font.bold: true
             }
             Item { Layout.fillWidth: true }
-            ToolButton {
-                text: root.pinned ? "📌" : "📌"
-                font.pixelSize: 10
-                opacity: root.pinned ? 1.0 : 0.4
-                onClicked: root.pinned = !root.pinned
-                ToolTip.visible: hovered
-                ToolTip.text: root.pinned ? "取消固定" : "固定面板"
+            Rectangle {
+                width: 22; height: 22; radius: 6
+                color: closeMa.containsMouse ? "#f0f0f0" : "transparent"
+                Text {
+                    anchors.centerIn: parent
+                    text: "✕"
+                    font.pixelSize: 11
+                    color: "#59626d"
+                }
+                MouseArea {
+                    id: closeMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.closeRequested()
+                }
             }
         }
 
@@ -148,19 +150,6 @@ Rectangle {
                 text: "文件夹 (即将上线)"
                 font.pixelSize: 10; color: "#c0c0c0"
             }
-        }
-    }
-
-    // ── Expand strip (visible when collapsed) ──
-    MouseArea {
-        anchors.fill: parent
-        visible: !root.pinned
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.pinned = true
-        Text {
-            anchors.centerIn: parent
-            text: "‹"
-            font.pixelSize: 14; color: "#8b95a0"
         }
     }
 }

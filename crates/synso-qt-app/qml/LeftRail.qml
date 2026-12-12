@@ -115,9 +115,14 @@ Rectangle {
         }
     }
 
+    // 反馈轮7#3:内容从顶排,分栏线+展开按钮钉在栏底(不再跟着设置走)。
     Column {
-        anchors.fill: parent
+        id: railCol
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
         anchors.margins: 8
+        anchors.bottomMargin: 56  // give way to the pinned bottom bar
         spacing: 4
 
         // ── Wordmark ──
@@ -287,18 +292,22 @@ Rectangle {
         Item { height: 8 }
 
         ToolEntry { label: "设置"; page: "settings"; svgPath: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" }
+    }
 
-        Item { height: 4 }
+    // ── 底部固定条:分栏线 + 展开按钮(反馈轮7#3:钉在栏底) ──
+    Column {
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: 8
+        spacing: 8
 
-        // ── 底部:分栏线 + 展开按钮(反馈轮5#1:唯一开关,两种状态同位) ──
-        Item { height: 8 }
         Rectangle {
             height: 1
             width: parent.width - 16
             anchors.horizontalCenter: parent.horizontalCenter
             color: "#e4e7ec"
         }
-        Item { height: 8 }
 
         Rectangle {
             width: 32; height: 28; radius: 8
