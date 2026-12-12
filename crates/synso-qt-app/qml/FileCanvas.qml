@@ -149,6 +149,18 @@ Rectangle {
                         font.pixelSize: 8
                         color: "#2e8a76"
                     }
+                    // 反馈轮8#6:固定宽列的左缘分隔线(名称列吃剩余宽,
+                    // 不画;与行内分隔线对齐)
+                    Rectangle {
+                        visible: hdr.colWidth > 0
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.topMargin: 6
+                        anchors.bottomMargin: 6
+                        width: 1
+                        color: "#dfe5ec"
+                    }
                     MouseArea {
                         id: hdrMa
                         anchors.fill: parent
@@ -175,7 +187,10 @@ Rectangle {
                             }
                         }
                     }
-                    // 左缘拖动调宽条(反馈轮5#2)
+                    // 左缘拖动调宽条(反馈轮5#2)。反馈轮8#6:mouse.x 是
+                    // 相对坐标,列宽一变、句柄跟着挪,相对差恒为零——旧实现
+                    // 拖一下就锁死不跟鼠标。改算 FileCanvas 根坐标下的光标
+                    // 位置(几何重排不影响场景坐标),取逐次差值。
                     MouseArea {
                         visible: hdr.colWidth > 0
                         anchors.left: parent.left
@@ -184,12 +199,16 @@ Rectangle {
                         width: 8
                         hoverEnabled: true
                         cursorShape: Qt.SizeHorCursor
-                        property real lastX: 0
-                        onPressed: function(mouse) { lastX = mouse.x; }
+                        property real prevSceneX: 0
+                        function cursorSceneX(m) {
+                            return mapToItem(root, 0, 0).x + m.x;
+                        }
+                        onPressed: function(mouse) { prevSceneX = cursorSceneX(mouse) }
                         onPositionChanged: function(mouse) {
                             if (!pressed) return;
-                            hdr.widthDragged(mouse.x - lastX);
-                            lastX = mouse.x;
+                            var now = cursorSceneX(mouse);
+                            hdr.widthDragged(now - prevSceneX);
+                            prevSceneX = now;
                         }
                     }
                 }
@@ -270,6 +289,8 @@ Rectangle {
                         elide: Text.ElideMiddle
                         Layout.fillWidth: true
                     }
+                    // 反馈轮8#6:列分隔线,与表头分隔对齐
+                    Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.topMargin: 5; Layout.bottomMargin: 5; color: "#e4e9f0" }
                     Text {
                         text: sizeText || ""
                         font.pixelSize: 11; color: "#59626d"
@@ -277,6 +298,7 @@ Rectangle {
                         horizontalAlignment: Text.AlignRight
                         Layout.preferredWidth: root.sizeColWidth - 13
                     }
+                    Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.topMargin: 5; Layout.bottomMargin: 5; color: "#e4e9f0" }
                     Text {
                         text: mtimeText || ""
                         font.pixelSize: 11; color: "#8b95a0"

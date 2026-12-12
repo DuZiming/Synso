@@ -90,16 +90,20 @@ Rectangle {
                 // 顶缘裁进 ListView 的 clip 区,也是"顶部被遮挡"的来源)。
                 HoverHandler { id: cardHover }
 
-                // ── Group header(固定高 38,内容垂直居中) ──
+                // ── Group header(顶部固定 38px 带,内容垂直居中——
+                // 反馈轮8#5:垂直居中是相对这条带,不是整张展开后的卡) ──
                 RowLayout {
                     id: groupHeader
-                    anchors { left: parent.left; right: parent.right; margins: 8 }
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors { top: parent.top; left: parent.left; right: parent.right }
+                    height: 38
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
                     spacing: 10
 
                     Text {
                         text: expanded ? "▾" : "▸"
                         font.pixelSize: 12; color: "#8b95a0"
+                        Layout.alignment: Qt.AlignVCenter
                     }
                     Text {
                         text: groupName ? groupName : "#" + (groupHash || "").substring(0, 8)
@@ -109,20 +113,24 @@ Rectangle {
                         font.family: groupName ? "" : "Consolas"
                         elide: Text.ElideMiddle
                         Layout.maximumWidth: 220
+                        Layout.alignment: Qt.AlignVCenter
                     }
                     Text {
                         text: groupCount + " 份"
                         font.pixelSize: 12; font.bold: true
                         font.features: ({ "tnum": 1 })
+                        Layout.alignment: Qt.AlignVCenter
                     }
                     Text {
                         text: groupSizeText ? "每份 " + groupSizeText : ""
                         font.pixelSize: 11; color: "#59626d"
+                        Layout.alignment: Qt.AlignVCenter
                     }
                     Rectangle {
                         width: wastedLabel.implicitWidth + 16
                         height: 22; radius: 11
                         color: "#fdf0e7"
+                        Layout.alignment: Qt.AlignVCenter
                         Text {
                             id: wastedLabel
                             anchors.centerIn: parent

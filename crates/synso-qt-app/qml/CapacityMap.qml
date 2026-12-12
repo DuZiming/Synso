@@ -354,6 +354,10 @@ Rectangle {
                 visible: treeData !== null
                 clip: true
 
+                // 反馈轮8#3:内容不满/滚到边界时,滚轮事件会穿透到
+                // 下层的旭日画布触发缩放——挂一个只收不动的处理兜住。
+                WheelHandler { }
+
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 12
@@ -445,25 +449,52 @@ Rectangle {
                     // 一个段亮 ⟺ 它是 selKey 的边界前缀(或就是根环)。
                     var selKey = selectedChain.length ? selectedChain.join("/") : "";
 
+                    // 反馈轮8#4:按 (选中?,环色) 分桶——每桶一条路径
+                    // 一次 fill。旧"逐段 beginPath+fill+stroke"在 100k
+                    // 节点预算下每次重绘要执行上万次填充调用,缩放/平移/
+                    // 连续点击全被拖住,这是"卡卡/点了没反应"的主因。
+                    var buckets = [[], [], [], [], [], [], [], [],
+                                   [], [], [], [], [], [], [], []];
                     for (var i = 0; i < root.flatSegs.length; i++) {
                         var s = root.flatSegs[i];
-                        // 反馈轮6#6:弧长 < ~0.26° 的发丝段不画 —— 节点
-                        // 预算提到 100k 后深环全是这类段,画了也是锯齿。
-                        if (s.a1 - s.a0 < 0.0045) continue;
+                        // 弧长 < ~0.4° 的发丝段不画(深环几乎全是)。
+                        if (s.a1 - s.a0 < 0.007) continue;
                         var sel = s.key === selKey
                                   || selKey.indexOf(s.key + "/") === 0;
-                        var r0 = ringW * s.depth + base;
-                        var r1 = r0 + ringW - 2;
-                        ctx.beginPath();
-                        ctx.arc(cx, cy, r1, s.a0, s.a1);
-                        ctx.arc(cx, cy, r0, s.a1, s.a0, true);
-                        ctx.closePath();
-                        ctx.fillStyle = (sel ? selColors : palette)[s.depth % 8];
-                        ctx.fill();
-                        ctx.strokeStyle = "#ffffff";
-                        ctx.lineWidth = 1;
-                        ctx.stroke();
+                        buckets[(sel ? 8 : 0) + (s.depth % 8)].push(s);
                     }
+                    for (var bk = 0; bk < 16; bk++) {
+                        var list = buckets[bk];
+                        if (list.length === 0) continue;
+                        ctx.beginPath();
+                        for (var j = 0; j < list.length; j++) {
+                            var sg = list[j];
+                            var r0 = ringW * sg.depth + base;
+                            var r1 = r0 + ringW - 2;
+                            ctx.moveTo(cx + Math.cos(sg.a0) * r1, cy + Math.sin(sg.a0) * r1);
+                            ctx.arc(cx, cy, r1, sg.a0, sg.a1);
+                            ctx.arc(cx, cy, r0, sg.a1, sg.a0, true);
+                            ctx.closePath();
+                        }
+                        ctx.fillStyle = (bk >= 8 ? selColors : palette)[bk % 8];
+                        ctx.fill();
+                    }
+
+                    // 白色分隔线只描较宽的段,一条路径一次 stroke。
+                    ctx.strokeStyle = "#ffffff";
+                    ctx.lineWidth = 1;
+                    ctx.beginPath();
+                    for (var k = 0; k < root.flatSegs.length; k++) {
+                        var t = root.flatSegs[k];
+                        if (t.a1 - t.a0 < 0.03) continue;
+                        var tr0 = ringW * t.depth + base;
+                        var tr1 = tr0 + ringW - 2;
+                        ctx.moveTo(cx + Math.cos(t.a0) * tr1, cy + Math.sin(t.a0) * tr1);
+                        ctx.arc(cx, cy, tr1, t.a0, t.a1);
+                        ctx.arc(cx, cy, tr0, t.a1, t.a0, true);
+                        ctx.closePath();
+                    }
+                    ctx.stroke();
 
                     // Unindexed gray segment (volume root only, B2 §6):
                     // a thin outer ring spanning unindexed/used of the
@@ -580,6 +611,9 @@ Rectangle {
                 border.color: "#e0e0e0"
                 visible: treeData !== null
                 clip: true
+
+                // 反馈轮8#3:同左卡——滚轮不穿透到画布缩放
+                WheelHandler { }
 
                 ColumnLayout {
                     anchors.fill: parent
