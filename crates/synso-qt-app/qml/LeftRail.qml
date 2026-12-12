@@ -2,62 +2,120 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-// LeftRail: library navigation (全部/图片/视频/音频/文档) + tools.
-// Glass-panel aesthetic: semi-transparent white, rounded, soft shadow.
+// LeftRail: 系统资料库 group (全部/图片/视频/音频/文档/智能目录,
+// collapsible, collapsed by default — feedback #2/#3) + tools.
+// Collapse: 48px icon strip; AUTO mode (default) expands on hover and
+// collapses when the mouse leaves; the toggle button FIXES the state
+// (pinned), the pin button returns to auto (feedback #6).
 
 Rectangle {
     id: root
 
-    // Navigation signal — Main.qml connects this to switch pages
     signal navigateTo(string page)
 
     radius: 14
     color: Qt.rgba(1, 1, 1, 0.78)
     border.color: "#e0e0e0"
     border.width: 1
+    clip: true
 
+    // ── Collapse state machine ──
+    property bool pinned: false            // manual fix (toggle button)
+    property bool pinnedExpanded: true     // the fixed state
+    readonly property bool expanded: pinned ? pinnedExpanded : railMa.hovered
+    readonly property int effectiveWidth: expanded ? 200 : 48
+    // Width animation lives in Main.qml (Behavior on Layout.preferredWidth):
+    // Behaviors on readonly properties are not reliable.
+
+    // ── Library group ──
+    property bool groupExpanded: false     // 系统资料库, default collapsed
     property int selectedIndex: 0
     property var items: [
-        { label: "全部", scope: '{"kind":"all"}', count: "…" },
-        { label: "图片", scope: '{"kind":"byType","value":{"t":"image"}}', count: "…" },
-        { label: "视频", scope: '{"kind":"byType","value":{"t":"video"}}', count: "…" },
-        { label: "音频", scope: '{"kind":"byType","value":{"t":"audio"}}', count: "…" },
-        { label: "文档", scope: '{"kind":"byType","value":{"t":"doc"}}', count: "…" },
+        { label: "全部", scope: '{"kind":"all"}', icon: "M4 6h16M4 12h16M4 18h10" },
+        { label: "图片", scope: '{"kind":"byType","value":{"t":"image"}}', icon: "M4 5h16v14H4z M5 17l5-5 3 3 3-3 4 4" },
+        { label: "视频", scope: '{"kind":"byType","value":{"t":"video"}}', icon: "M5 5l14 7-14 7z" },
+        { label: "音频", scope: '{"kind":"byType","value":{"t":"audio"}}', icon: "M9 17V5l9-2v12 M6 19a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z M15 17a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" },
+        { label: "文档", scope: '{"kind":"byType","value":{"t":"doc"}}', icon: "M6 3h8l4 4v14H6z M14 3v4h4" },
     ]
 
-    // Rail counts (single FFI call, 30s poll)
     property var railCounts: [0, 0, 0, 0, 0]
 
-    Timer {
-        interval: 100
-        running: true
-        repeat: false
-        onTriggered: refreshCounts()
-    }
-
-    Timer {
-        interval: 30000
-        running: true
-        repeat: true
-        onTriggered: refreshCounts()
-    }
-
+    Timer { interval: 100; running: true; repeat: false; onTriggered: refreshCounts() }
+    Timer { interval: 30000; running: true; repeat: true; onTriggered: refreshCounts() }
     function refreshCounts() {
-        // Call via bridge.railCounts() → returns [5] array
-        // For now, use totalCount from fileModel as approximation
         railCounts = [fileModel.totalCount, 0, 0, 0, 0];
+    }
+
+    // Hover area drives auto mode (HoverHandler: `hovered`, not
+    // MouseArea's `containsMouse`).
+    HoverHandler { id: railMa }
+
+    // ── Inline SVG icon (B2 §4: 1.7px round line, no files) ──
+    component RailIcon : Item {
+        property string svgPath
+        property string icolor: "#59626d"
+        property real iscale: 1.0
+        implicitWidth: 20 * iscale
+        implicitHeight: 20 * iscale
+        Image {
+            anchors.fill: parent
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            source: "data:image/svg+xml;utf8," +
+                    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' " +
+                    "stroke='" + encodeURIComponent(parent.icolor) + "' stroke-width='1.7' " +
+                    "stroke-linecap='round' stroke-linejoin='round'><path d='" + parent.svgPath + "'/></svg>"
+        }
+    }
+
+    function iconColor(active) { return active ? "#1f6455" : "#59626d"; }
+
+    component ToolEntry : Rectangle {
+        id: tool
+        property string label
+        property string svgPath
+        property string page
+        width: parent ? parent.width : 0
+        height: 32
+        radius: 8
+        color: toolMa.containsMouse ? "#f0f0f0" : "transparent"
+        Row {
+            anchors.fill: parent
+            anchors.leftMargin: 6
+            spacing: 8
+            RailIcon {
+                svgPath: tool.svgPath
+                icolor: iconColor(false)
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+                text: tool.label
+                font.pixelSize: 13; color: "#59626d"
+                visible: root.expanded
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+        MouseArea {
+            id: toolMa
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.navigateTo(tool.page)
+        }
     }
 
     Column {
         anchors.fill: parent
-        anchors.margins: 12
+        anchors.margins: 8
         spacing: 4
 
-        // Wordmark
+        // ── Wordmark (S tile shrinks when collapsed) ──
         Row {
             spacing: 8
+            leftPadding: 2
             Rectangle {
-                width: 28; height: 28; radius: 8
+                width: root.expanded ? 28 : 30
+                height: 28; radius: 8
                 gradient: Gradient {
                     GradientStop { position: 0; color: "#2e8a76" }
                     GradientStop { position: 1; color: "#1f6455" }
@@ -71,142 +129,215 @@ Rectangle {
             Text {
                 text: "Synso"
                 font.pixelSize: 15; font.bold: true
+                visible: root.expanded
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
 
-        Item { height: 16 }
+        Item { height: 10 }
 
-        Text { text: "库"; font.pixelSize: 10; color: "#8b95a0" }
+        // ── 系统资料库 group header ──
+        Rectangle {
+            width: parent.width
+            height: 30
+            radius: 8
+            color: groupMa.containsMouse ? "#f0f0f0" : "transparent"
 
-        // Nav items
-        Repeater {
-            model: root.items
+            Row {
+                anchors.fill: parent
+                anchors.leftMargin: 6
+                spacing: 8
+
+                RailIcon {
+                    svgPath: "M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7 M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"
+                    icolor: iconColor(false)
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    text: "系统资料库"
+                    font.pixelSize: 12; font.bold: true
+                    color: "#2b323c"
+                    visible: root.expanded
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    text: root.groupExpanded ? "▾" : "▸"
+                    font.pixelSize: 11; color: "#8b95a0"
+                    visible: root.expanded
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            MouseArea {
+                id: groupMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (root.expanded) {
+                        root.groupExpanded = !root.groupExpanded;
+                    } else {
+                        // Collapsed strip: the group icon expands the rail.
+                        root.pinned = false;  // let hover/next-leave manage; open now
+                        root.groupExpanded = true;
+                    }
+                }
+            }
+        }
+
+        // ── Library children (indented when expanded) ──
+        Column {
+            width: parent.width
+            spacing: 2
+            visible: root.expanded && root.groupExpanded
+
+            Repeater {
+                model: root.items
+
+                Rectangle {
+                    width: parent ? parent.width : 0
+                    height: 30
+                    radius: 8
+                    color: index === root.selectedIndex ? "#ffffff" : (navMa.containsMouse ? "#f0f0f0" : "transparent")
+                    border.width: index === root.selectedIndex ? 1 : 0
+                    border.color: "#d0d0d0"
+
+                    Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: 30
+                        spacing: 8
+
+                        Text {
+                            text: modelData.label
+                            font.pixelSize: 13
+                            color: iconColor(index === root.selectedIndex)
+                            font.bold: index === root.selectedIndex
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            text: index === 0 ? (fileModel.totalCount || "…")
+                                             : (root.railCounts[index] || "…")
+                            font.pixelSize: 10; color: "#8b95a0"
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+                    MouseArea {
+                        id: navMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.selectedIndex = index;
+                            fileModel.scopeJson = modelData.scope;
+                            root.navigateTo("library");
+                        }
+                    }
+                }
+            }
+
+            // 智能目录 (placeholder entry, feedback #3)
             Rectangle {
-                width: root.width - 24
-                height: 32
+                width: parent ? parent.width : 0
+                height: 30
                 radius: 8
-                color: index === root.selectedIndex ? "#ffffff" : "transparent"
-                border.width: index === root.selectedIndex ? 1 : 0
-                border.color: "#d0d0d0"
+                color: smartMa.containsMouse ? "#f0f0f0" : "transparent"
 
                 Row {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
+                    anchors.leftMargin: 30
                     spacing: 8
                     Text {
-                        text: modelData.label
+                        text: "智能目录"
                         font.pixelSize: 13
-                        color: index === root.selectedIndex ? "#1f6455" : "#59626d"
-                        font.bold: index === root.selectedIndex
+                        color: iconColor(false)
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
-                        text: {
-                            if (index === 0) return fileModel.totalCount || "…"
-                            return root.railCounts[index] || "…"
-                        }
-                        font.pixelSize: 10; color: "#8b95a0"
+                        text: "即将"
+                        font.pixelSize: 9; color: "#c0c0c0"
                         anchors.verticalCenter: parent.verticalCenter
                     }
                 }
                 MouseArea {
+                    id: smartMa
                     anchors.fill: parent
+                    hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        root.selectedIndex = index
-                        fileModel.scopeJson = modelData.scope
-                        root.navigateTo("library")  // always return to library view
-                    }
+                    onClicked: root.navigateTo("smart")
                 }
             }
         }
 
         Item { height: 12 }
 
-        Text { text: "工具"; font.pixelSize: 10; color: "#8b95a0" }
+        // ── Tools ──
         Text {
-            text: "  检索 (即将上线)"
-            font.pixelSize: 12; color: "#c0c0c0"
+            text: "工具"
+            font.pixelSize: 10; color: "#8b95a0"
+            visible: root.expanded
         }
 
-        // Capacity map entry
-        Rectangle {
-            width: root.width - 24
-            height: 32
-            radius: 8
-            color: capMapMa.containsMouse ? "#f0f0f0" : "transparent"
-            border.width: 1
-            border.color: capMapMa.containsMouse ? "#d0d0d0" : "transparent"
-
-            Text {
-                anchors {
-                    left: parent.left; leftMargin: 10
-                    verticalCenter: parent.verticalCenter
-                }
-                text: "容量地图"
-                font.pixelSize: 13; color: "#59626d"
-            }
-            MouseArea {
-                id: capMapMa
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.navigateTo("capacity")
-            }
-        }
-
-        // Dedup entry
-        Rectangle {
-            width: root.width - 24
-            height: 32
-            radius: 8
-            color: dedupMa.containsMouse ? "#f0f0f0" : "transparent"
-            border.width: 1
-            border.color: dedupMa.containsMouse ? "#d0d0d0" : "transparent"
-
-            Text {
-                anchors {
-                    left: parent.left; leftMargin: 10
-                    verticalCenter: parent.verticalCenter
-                }
-                text: "查重"
-                font.pixelSize: 13; color: "#59626d"
-            }
-            MouseArea {
-                id: dedupMa
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.navigateTo("dedup")
-            }
-        }
+        ToolEntry { label: "容量地图"; page: "capacity"; svgPath: "M12 4a8 8 0 1 0 8 8h-8z M12 4V2 M20 12h2" }
+        ToolEntry { label: "查重"; page: "dedup"; svgPath: "M9 9h10v10H9z M5 15V5h10" }
 
         Item { height: 8 }
 
-        // Settings entry
-        Rectangle {
-            width: root.width - 24
-            height: 32
-            radius: 8
-            color: settingsMa.containsMouse ? "#f0f0f0" : "transparent"
-            border.width: 1
-            border.color: settingsMa.containsMouse ? "#d0d0d0" : "transparent"
+        ToolEntry { label: "设置"; page: "settings"; svgPath: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" }
 
-            Text {
-                anchors {
-                    left: parent.left; leftMargin: 10
-                    verticalCenter: parent.verticalCenter
+        Item { height: 4 }
+
+        // ── Collapse toggle + pin ──
+        Row {
+            spacing: 2
+            leftPadding: 2
+
+            Rectangle {
+                width: root.expanded ? 34 : 32
+                height: 28; radius: 8
+                color: toggleMa.containsMouse ? "#f0f0f0" : "transparent"
+                Text {
+                    anchors.centerIn: parent
+                    text: root.expanded ? "⟨" : "⟩"
+                    font.pixelSize: 13; color: "#59626d"
                 }
-                text: "设置"
-                font.pixelSize: 13; color: "#59626d"
+                MouseArea {
+                    id: toggleMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        // Manual toggle FIXES the state (feedback #6).
+                        root.pinnedExpanded = !root.expanded;
+                        root.pinned = true;
+                    }
+                }
             }
-            MouseArea {
-                id: settingsMa
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.navigateTo("settings")
+
+            Rectangle {
+                width: 28; height: 28; radius: 8
+                visible: root.expanded
+                color: pinMa.containsMouse ? "#f0f0f0" : "transparent"
+                opacity: root.pinned ? 1.0 : 0.45
+                RailIcon {
+                    anchors.centerIn: parent
+                    iscale: 0.8
+                    icolor: root.pinned ? "#2e8a76" : "#8b95a0"
+                    svgPath: "M12 3l2 5 5 .7-3.6 3.5.9 5-4.3-2.3-4.3 2.3.9-5L5 8.7 10 8z"
+                }
+                MouseArea {
+                    id: pinMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        // Pin button: pinned → return to auto; auto → pin now.
+                        if (root.pinned) {
+                            root.pinned = false;
+                        } else {
+                            root.pinnedExpanded = root.expanded;
+                            root.pinned = true;
+                        }
+                    }
+                }
             }
         }
     }

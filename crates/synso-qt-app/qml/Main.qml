@@ -8,7 +8,7 @@ ApplicationWindow {
     height: 720
     visible: true
     property string currentPage: (typeof startPage !== 'undefined' && startPage !== "")
-        ? startPage : "library"  // "library" | "capacity" | "dedup" | "settings"
+        ? startPage : "library"  // "library" | "smart" | "capacity" | "dedup" | "settings"
     title: "Synso — " + (fileModel.totalCount || 0) + " files"
 
     // Pages are created eagerly (StackLayout) BEFORE the engine opens
@@ -54,10 +54,14 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 10
 
-            // 左栏
+            // 左栏 — 反馈#6:自动收起(悬停展开,移开收起),⟨/⟩按钮固定,📌回到自动
             LeftRail {
-                Layout.preferredWidth: 190
+                id: rail
+                Layout.preferredWidth: rail.effectiveWidth
                 Layout.fillHeight: true
+                Behavior on Layout.preferredWidth {
+                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                }
                 onNavigateTo: (page) => root.currentPage = page
             }
 
@@ -67,9 +71,10 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 currentIndex: {
                     if (root.currentPage === "library") return 0;
-                    if (root.currentPage === "capacity") return 1;
-                    if (root.currentPage === "dedup") return 2;
-                    return 3; // settings
+                    if (root.currentPage === "smart") return 1;
+                    if (root.currentPage === "capacity") return 2;
+                    if (root.currentPage === "dedup") return 3;
+                    return 4; // settings
                 }
 
                 // Library view (file list + detail)
@@ -90,6 +95,12 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         selectedRow: canvas.currentRow
                     }
+                }
+
+                // Smart directories view (placeholder)
+                SmartView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
                 }
 
                 // Capacity map view
