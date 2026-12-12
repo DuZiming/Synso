@@ -30,6 +30,7 @@ Rectangle {
     // ── Library group ──
     property bool groupExpanded: false     // 系统资料库, default collapsed
     property int selectedIndex: 0
+    property string activePage: "library"  // highlight target (bound from Main)
     property var items: [
         { label: "全部", scope: '{"kind":"all"}', icon: "M4 6h16M4 12h16M4 18h10" },
         { label: "图片", scope: '{"kind":"byType","value":{"t":"image"}}', icon: "M4 5h16v14H4z M5 17l5-5 3 3 3-3 4 4" },
@@ -75,23 +76,35 @@ Rectangle {
         property string label
         property string svgPath
         property string page
+        property string badge: ""
+        readonly property bool active: root.activePage === tool.page
         width: parent ? parent.width : 0
         height: 32
         radius: 8
-        color: toolMa.containsMouse ? "#f0f0f0" : "transparent"
+        color: tool.active ? "#e8f5f0" : (toolMa.containsMouse ? "#f0f0f0" : "transparent")
+        border.width: tool.active ? 1 : 0
+        border.color: "#bcd8cf"
         Row {
             anchors.fill: parent
             anchors.leftMargin: 6
             spacing: 8
             RailIcon {
                 svgPath: tool.svgPath
-                icolor: iconColor(false)
+                icolor: iconColor(tool.active)
                 anchors.verticalCenter: parent.verticalCenter
             }
             Text {
                 text: tool.label
-                font.pixelSize: 13; color: "#59626d"
+                font.pixelSize: 13
+                color: iconColor(tool.active)
+                font.bold: tool.active
                 visible: root.expanded
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+                text: tool.badge
+                font.pixelSize: 9; color: "#c0c0c0"
+                visible: root.expanded && tool.badge !== ""
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
@@ -134,7 +147,8 @@ Rectangle {
             }
         }
 
-        Item { height: 10 }
+        // 反馈#2:logo 与系统资料库之间拉开距离
+        Item { height: 20 }
 
         // ── 系统资料库 group header ──
         Rectangle {
@@ -233,41 +247,26 @@ Rectangle {
                     }
                 }
             }
-
-            // 智能目录 (placeholder entry, feedback #3)
-            Rectangle {
-                width: parent ? parent.width : 0
-                height: 30
-                radius: 8
-                color: smartMa.containsMouse ? "#f0f0f0" : "transparent"
-
-                Row {
-                    anchors.fill: parent
-                    anchors.leftMargin: 30
-                    spacing: 8
-                    Text {
-                        text: "智能目录"
-                        font.pixelSize: 13
-                        color: iconColor(false)
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                    Text {
-                        text: "即将"
-                        font.pixelSize: 9; color: "#c0c0c0"
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
-                }
-                MouseArea {
-                    id: smartMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.navigateTo("smart")
-                }
-            }
         }
 
-        Item { height: 12 }
+        // ── 智能目录 — 与系统资料库平级(反馈#1),同一分区 ──
+        ToolEntry {
+            label: "智能目录"
+            page: "smart"
+            badge: "即将"
+            svgPath: "M12 3l1.9 4.9L19 9.8l-4.3 1.5L12 16l-1.9-4.7L6 9.8l4.4-1.9z M19 15l.9 2.3L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.7z"
+        }
+
+        // ── 分栏线:资料库/智能目录一栏,工具一栏(反馈#2) ──
+        Item { height: 10 }
+        Rectangle {
+            height: 1
+            width: parent.width - 16
+            anchors.horizontalCenter: parent.horizontalCenter
+            color: "#e4e7ec"
+            visible: root.expanded
+        }
+        Item { height: 10 }
 
         // ── Tools ──
         Text {

@@ -59,9 +59,7 @@ ApplicationWindow {
                 id: rail
                 Layout.preferredWidth: rail.effectiveWidth
                 Layout.fillHeight: true
-                Behavior on Layout.preferredWidth {
-                    NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
-                }
+                activePage: root.currentPage
                 onNavigateTo: (page) => root.currentPage = page
             }
 
