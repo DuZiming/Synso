@@ -1496,8 +1496,11 @@ pub(crate) fn broadcast(subscribers: &Arc<Mutex<Vec<Sender<EngineEvent>>>>, even
 /// are correct on first run against an existing library. `hash_skipped`
 /// is the CUMULATIVE dedup-run skip tally (locked + placeholder +
 /// recycle + vanished files), persisted in `meta`; `last_scan_at` is
-/// stamped on every successful scan. `files`/`dirs`/`total_bytes` count
-/// non-directory rows / directory rows / their byte sums.
+/// stamped on every successful scan, falling back to the newest indexed
+/// file mtime for libraries scanned before the stamp existed (so the
+/// status bar never reads "—" on real data). `files`/`dirs`/
+/// `total_bytes` count non-directory rows / directory rows / their byte
+/// sums.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
@@ -1525,15 +1528,21 @@ impl Engine {
     pub fn library_stats(&self) -> LibraryStats {
         let store = lock_unpoisoned(&self.store);
         match store.library_aggregates() {
-            Ok((files, dirs, total_bytes, hashed_first, hashed_full)) => LibraryStats {
-                files,
-                dirs,
-                total_bytes,
-                hashed_first,
-                hashed_full,
-                hash_skipped: meta_u64(&store, META_HASH_SKIP_TOTAL),
-                last_scan_at: meta_i64_opt(&store, META_LAST_SCAN_AT),
-            },
+            Ok((files, dirs, total_bytes, hashed_first, hashed_full, max_mtime)) => {
+                LibraryStats {
+                    files,
+                    dirs,
+                    total_bytes,
+                    hashed_first,
+                    hashed_full,
+                    hash_skipped: meta_u64(&store, META_HASH_SKIP_TOTAL),
+                    // A real scan stamp wins; libraries scanned before the
+                    // stamp existed fall back to the newest indexed mtime
+                    // (a live proxy for "how fresh is this data") instead
+                    // of reading "—".
+                    last_scan_at: meta_i64_opt(&store, META_LAST_SCAN_AT).or(max_mtime),
+                }
+            }
             Err(err) => {
                 log::error!("synso: library_stats aggregate failed: {err}");
                 LibraryStats::default()
@@ -2425,6 +2434,36 @@ mod tests {
         // A successful scan stamped the time.
         assert!(stats.last_scan_at.is_some());
         assert!(stats.hash_skipped == 0);
+    }
+
+    /// Databases scanned before the `last_scan_at` stamp existed (every
+    /// migrated library) show a live fallback: the newest indexed file
+    /// mtime, so the status bar's 上次更新 never reads "—" on real data.
+    /// A real scan stamp always wins.
+    #[test]
+    fn library_stats_falls_back_to_newest_indexed_mtime() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = write_fixture(tmp.path());
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        wait_scan_finished(&rx);
+
+        // Simulate a pre-stamp database: rows present, stamp absent.
+        let expected = {
+            let store = crate::store::Store::open(&db_path).unwrap();
+            store.set_meta(META_LAST_SCAN_AT, "").unwrap();
+            store
+                .all_files()
+                .unwrap()
+                .iter()
+                .filter(|r| !r.is_dir)
+                .map(|r| r.mtime)
+                .max()
+                .unwrap()
+        };
+        assert_eq!(engine.library_stats().last_scan_at, Some(expected));
     }
 
     /// The meta counters accumulate across runs and survive a reopen.

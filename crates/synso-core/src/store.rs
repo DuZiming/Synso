@@ -404,14 +404,15 @@ impl Store {
     /// hash). One query over the files table — tens of ms at 1.8M rows.
     pub fn library_aggregates(
         &self,
-    ) -> Result<(u64, u64, u64, u64, u64)> {
+    ) -> Result<(u64, u64, u64, u64, u64, Option<i64>)> {
         let row = self.conn.query_row(
             "SELECT
                 (SELECT COUNT(*) FROM files WHERE is_dir = 0),
                 (SELECT COUNT(*) FROM files WHERE is_dir = 1),
                 (SELECT COALESCE(SUM(size), 0) FROM files WHERE is_dir = 0),
                 (SELECT COUNT(hash_first) FROM files WHERE is_dir = 0),
-                (SELECT COUNT(hash_full) FROM files WHERE is_dir = 0)",
+                (SELECT COUNT(hash_full) FROM files WHERE is_dir = 0),
+                (SELECT MAX(mtime) FROM files WHERE is_dir = 0)",
             [],
             |row| {
                 Ok((
@@ -420,6 +421,7 @@ impl Store {
                     row.get::<_, u64>(2)?,
                     row.get::<_, u64>(3)?,
                     row.get::<_, u64>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
                 ))
             },
         )?;
