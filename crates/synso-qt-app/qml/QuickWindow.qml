@@ -70,11 +70,21 @@ Window {
         quickWin.requestActivate();
         selectedIndex = -1;
         menu = null;
-        // Empty query = the recent-entries list; refresh it (the model's
-        // initial reload races the engine's open).
-        if (!quickModel.searchMode) quickModel.reload();
+        // 反馈轮5#5:数据重拉放 show 之后(0ms Timer)——窗口先出现,
+        // 不被首次重走查卡住;焦点由 onActiveChanged 在激活完成后
+        // 落进输入框(不再全选,光标停在末尾,接着输入)。
+        summonReload.restart();
         searchInput.forceActiveFocus();
-        searchInput.selectAll();
+    }
+
+    Timer {
+        id: summonReload
+        interval: 0
+        onTriggered: {
+            // Empty query = the recent-entries list; refresh it (the model's
+            // initial reload races the engine's open).
+            if (!quickModel.searchMode) quickModel.reload();
+        }
     }
 
     function dismiss() {
@@ -92,6 +102,11 @@ Window {
     }
     onActiveChanged: {
         if (!active && visible) dismiss();  // hide on focus loss
+        else if (active && visible) {
+            // 反馈轮5#5:激活完成后聚焦,光标到末尾——不整段高亮。
+            searchInput.forceActiveFocus();
+            searchInput.cursorPosition = searchInput.length;
+        }
     }
 
     Connections {
