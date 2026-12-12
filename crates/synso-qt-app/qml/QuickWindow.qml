@@ -40,11 +40,14 @@ Window {
         quickWin.show();
         quickWin.raise();
         quickWin.requestActivate();
+        // 反馈轮7#1:钩子唤起拿不到前台权,requestActivate 会被 Windows
+        // 前台锁拒绝——原生级强提(AttachThreadInput+SetForegroundWindow)。
+        if (bridge) bridge.forceForeground(quickWin);
         selectedIndex = -1;
         menu = null;
         // 反馈轮5#5/6#1:数据重拉放 show 之后;焦点在激活完成后落进
-        // 输入框(不整段高亮,光标在末尾)。Windows 从后台进程显示
-        // 窗口时激活是异步且可能被拒绝的——0/120/350ms 三次重试。
+        // 输入框(不整段高亮,光标在末尾)。0/120/350ms 三次重试,
+        // 激活未成则连前台一起重提。
         summonReload.restart();
         focusTimer0.restart();
         focusTimer1.restart();
@@ -52,8 +55,20 @@ Window {
     }
 
     Timer { id: focusTimer0; interval: 0; onTriggered: if (quickWin.visible) focusInput() }
-    Timer { id: focusTimer1; interval: 120; onTriggered: if (quickWin.visible && !searchInput.activeFocus) focusInput() }
-    Timer { id: focusTimer2; interval: 350; onTriggered: if (quickWin.visible && !searchInput.activeFocus) focusInput() }
+    Timer {
+        id: focusTimer1; interval: 120
+        onTriggered: if (quickWin.visible && !quickWin.active) {
+            if (bridge) bridge.forceForeground(quickWin);
+            focusInput();
+        }
+    }
+    Timer {
+        id: focusTimer2; interval: 350
+        onTriggered: if (quickWin.visible && !quickWin.active) {
+            if (bridge) bridge.forceForeground(quickWin);
+            focusInput();
+        }
+    }
 
     Timer {
         id: summonReload

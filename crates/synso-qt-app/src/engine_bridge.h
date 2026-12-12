@@ -102,6 +102,11 @@ public:
     Q_INVOKABLE QString diskMapJson();
     void ensureDiskMapFetched();
 
+    // 反馈轮7#1:把一个 QML Window 确定性提到前台(AttachThreadInput +
+    // SetForegroundWindow)。快捷窗从全局钩子唤起时拿不到前台权,纯
+    // requestActivate 会被 Windows 拒绝——键盘输入因此落不进输入框。
+    Q_INVOKABLE void forceForeground(QObject* win);
+
 signals:
     void statsChanged();
     void scanFinished(qint64 files, qint64 dirs);

@@ -10,7 +10,35 @@
 #include <QProcess>
 #include <QFileInfo>
 #include <QUrl>
+#include <QQuickWindow>
 #include <QDebug>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+
+// 反馈轮7#1:后台进程直接 requestActivate 会被 Windows 前台锁拒绝——
+// 双 Ctrl 来自全局键盘钩子,输入并没有进本进程消息队列,拿不到前台权。
+// AttachThreadInput 短暂挂到当前前台线程再 SetForegroundWindow,是原生
+// 启动器(Everything/Listary)同款兜底,确定性把窗口提到前台。
+void EngineBridge::forceForeground(QObject* win) {
+#ifdef Q_OS_WIN
+    auto* qw = qobject_cast<QQuickWindow*>(win);
+    if (!qw) return;
+    HWND h = reinterpret_cast<HWND>(qw->winId());
+    if (!h) return;
+    HWND fg = GetForegroundWindow();
+    const DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    const DWORD myThread = GetCurrentThreadId();
+    const bool attached = fgThread != 0 && fgThread != myThread
+                          && AttachThreadInput(myThread, fgThread, TRUE);
+    BringWindowToTop(h);
+    SetForegroundWindow(h);
+    SetFocus(h);
+    if (attached) AttachThreadInput(myThread, fgThread, FALSE);
+#else
+    Q_UNUSED(win)
+#endif
+}
 
 static EngineBridge* s_instance = nullptr;
 
