@@ -135,6 +135,16 @@ Rectangle {
                     // 顶缘裁进 ListView 的 clip 区,也是"顶部被遮挡"的来源)。
                     HoverHandler { id: cardHover }
 
+                // 点组头整条 38px 带切换展开(不只文字行)。
+                // 反馈轮14#7:必须声明在 groupHeader 之前——后声明的兄弟盖在
+                // 上面,放后面会偷走全选/取消全选的点击(点了没效果、卡片
+                // 反而折叠)。现在按钮在上层先收点击,其余带区落到这里。
+                MouseArea {
+                    anchors { top: parent.top; left: parent.left; right: parent.right }
+                    height: 38
+                    onClicked: dedupModel.toggleExpanded(index)
+                }
+
                 // ── Group header(顶部固定 38px 带,内容垂直居中——
                 // 反馈轮8#5:垂直居中是相对这条带,不是整张展开后的卡) ──
                 RowLayout {
@@ -262,8 +272,14 @@ Rectangle {
                                 spacing: 8
 
                                 // 反馈轮11#1:B2 主题复选框
+                                // 反馈轮14#7:checked 绑定读 INVOKABLE
+                                // 无通知——挂 checkVersion,批量全选/
+                                // 取消全选后框才会跟着亮/灭。
                                 AppCheckBox {
-                                    checked: dedupModel.isMemberChecked(modelData.id)
+                                    checked: {
+                                        dedupModel.checkVersion;
+                                        return dedupModel.isMemberChecked(modelData.id)
+                                    }
                                     onClicked: dedupModel.setMemberChecked(
                                         memberList.groupRow, index, checked)
                                 }
@@ -338,14 +354,6 @@ Rectangle {
                         }
                     }
                 }
-
-                // 点组头整条 38px 带(不只文字行)切换展开
-                MouseArea {
-                    anchors { top: parent.top; left: parent.left; right: parent.right }
-                    height: 38
-                    onClicked: dedupModel.toggleExpanded(index)
-                }
-
                 // 反馈轮10#1:组头与成员区的分隔线
                 Rectangle {
                     visible: expanded

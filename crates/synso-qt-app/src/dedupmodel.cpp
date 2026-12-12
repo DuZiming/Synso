@@ -139,6 +139,8 @@ void DedupModel::setMemberChecked(int groupRow, int memberIdx, bool checked) {
     } else {
         m_checked.remove(id);
     }
+    m_checkVersion++;
+    emit checkVersionChanged();
     emit checkedChanged();
 }
 
@@ -160,7 +162,12 @@ void DedupModel::setGroupAllChecked(int groupRow, bool checked) {
             changed = true;
         }
     }
-    if (changed) emit checkedChanged();
+    if (changed) {
+        // 反馈轮14#7:批量勾选后行内复选框的绑定要重估(见头文件注)。
+        m_checkVersion++;
+        emit checkVersionChanged();
+        emit checkedChanged();
+    }
 }
 
 int DedupModel::deleteChecked() {
@@ -177,6 +184,8 @@ int DedupModel::deleteChecked() {
     }
 
     m_checked.clear();
+    m_checkVersion++;
+    emit checkVersionChanged();
     emit checkedChanged();
     reload();
     return deleted;
@@ -185,6 +194,8 @@ int DedupModel::deleteChecked() {
 void DedupModel::clearChecked() {
     if (m_checked.isEmpty()) return;
     m_checked.clear();
+    m_checkVersion++;
+    emit checkVersionChanged();
     emit checkedChanged();
 }
 

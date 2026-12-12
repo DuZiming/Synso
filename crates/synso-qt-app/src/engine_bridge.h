@@ -137,5 +137,6 @@ private:
     friend class DedupModel;
     SynsoLibraryStatsC m_stats = {};
     QString m_diskMapJson;          // async-filled, see diskMapJson()
+    QString m_audioPath;            // 反馈轮14#3:resume 兜底重开用
     bool m_diskMapFetched = false;
 };

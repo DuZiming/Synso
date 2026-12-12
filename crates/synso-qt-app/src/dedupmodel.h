@@ -27,6 +27,11 @@ class DedupModel : public QAbstractListModel {
     Q_PROPERTY(int checkedCount READ checkedCount NOTIFY checkedChanged)
     Q_PROPERTY(QString checkedBytesText READ checkedBytesText NOTIFY checkedChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+    // 反馈轮14#7:行内复选框的 checked 绑定读 isMemberChecked()(INVOKABLE,
+    // 无通知)。单点靠 CheckBox 自身视觉切换蒙混过关;批量全选/取消全选
+    // 后绑定不重估 → 框全空着,看着像"没效果"。checkVersion 一变,
+    // 绑定重跑,isMemberChecked 拿到新值。
+    Q_PROPERTY(int checkVersion READ checkVersion NOTIFY checkVersionChanged)
 
 public:
     enum Roles {
@@ -51,6 +56,7 @@ public:
     int checkedCount() const { return m_checked.size(); }
     QString checkedBytesText() const;
     bool loading() const { return m_reloadInFlight; }
+    int checkVersion() const { return m_checkVersion; }
 
     Q_INVOKABLE void toggleExpanded(int row);
     Q_INVOKABLE void reload();
@@ -68,6 +74,7 @@ signals:
     void dedupTypeChanged();
     void checkedChanged();
     void loadingChanged();
+    void checkVersionChanged();
 
 private:
     struct Group {
@@ -89,4 +96,5 @@ private:
     int m_reloadGeneration = 0;        // GUI-thread-only counters
     bool m_reloadInFlight = false;
     bool m_reloadPending = false;
+    int m_checkVersion = 0;            // 反馈轮14#7:批量勾选视觉同步
 };

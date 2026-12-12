@@ -59,6 +59,7 @@ Rectangle {
             treeData = JSON.parse(json);
             rebuildSegments();
             selectedChain = [];
+            drillFetched = {};   // 新树:补拉缓存作废(反馈轮14#4)
             showUnindexedHint = false;
             rootVolume = null;
             for (var i = 0; i < volumes.length; i++) {
@@ -161,6 +162,7 @@ Rectangle {
         treeData = root2;
         rebuildSegments();
         selectedChain = [];
+            drillFetched = {};   // 新树:补拉缓存作废(反馈轮14#4)
         showUnindexedHint = false;
         rootVolume = null;
         panX = 0; panY = 0;
@@ -277,6 +279,43 @@ Rectangle {
         return parts.join("/");
     }
 
+    // ── 反馈轮14#4:外环节点补拉子树 ──
+    // 树按 depth=8 拉取,最外环节点的 children 被深度截断(空数组),
+    // 点中后右卡就空白。选中变化后按需补拉该节点子树(depth 2)并
+    // 原地并入 treeData——右卡列表、继续下钻、chainPath 全部沿用同一
+    // 棵树;treeVersion 负责让"原地改 children"后的绑定重估。
+    property int treeVersion: 0      // 原地并入 children 后 +1
+    property var drillFetched: ({})  // chainKey -> true,防重复拉取
+    property bool drillPending: false
+    Timer {
+        id: drillTimer
+        interval: 30
+        onTriggered: root.fetchDrillChildren()
+    }
+    onSelectedChainChanged: {
+        drillPending = true;
+        drillTimer.restart();
+    }
+    function fetchDrillChildren() {
+        drillPending = false;
+        var node = selectedNode();
+        if (!node || (node.children && node.children.length > 0)) return;
+        var key = selectedChain.join("/");
+        if (drillFetched[key]) return;
+        drillFetched[key] = true;
+        if (node.isDisk) return;           // 硬盘虚拟节点没有子树可拉
+        var path = chainPath(selectedChain);
+        if (path === "") return;
+        try {
+            var t = JSON.parse(bridge.capacityTreeJson(path, 2));
+            if (t && t.children && t.children.length > 0) {
+                t.children.sort(function(a, b) { return b.bytes - a.bytes; });
+                node.children = t.children;
+                treeVersion++;             // 右卡 model 重估
+            }
+        } catch (e) {}
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 10
@@ -328,6 +367,7 @@ Rectangle {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     selectedChain = [];
+            drillFetched = {};   // 新树:补拉缓存作废(反馈轮14#4)
                                     showUnindexedHint = false;
                                     canvas.requestPaint();
                                 }
@@ -454,7 +494,23 @@ Rectangle {
                                 width: parent ? parent.width : 160
                                 height: 40
                                 radius: 8
-                                color: index === pathRepeater.count - 1 ? "#e8f5f0" : "transparent"
+                                color: index === pathRepeater.count - 1 ? "#e8f5f0"
+                                     : (lpMa.containsMouse ? "#f0f6f3" : "transparent")
+
+                                // 反馈轮14#5:路径行可点——选中链截断到该层,
+                                // 地图点亮对应块、右卡子目录联动(面包屑同款)。
+                                MouseArea {
+                                    id: lpMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        root.selectedChain =
+                                            root.selectedChain.slice(0, index + 1);
+                                        root.showUnindexedHint = false;
+                                        canvas.requestPaint();
+                                    }
+                                }
 
                                 // 反馈轮6#9:行内容整体垂直居中,文字
                                 // 不再紧贴行顶;名称右缘留白可省略。
@@ -639,7 +695,8 @@ Rectangle {
                         if (!chain) return;
                         if (chain.length === selectedChain.length &&
                             chain.every(function(v, i) { return v === selectedChain[i]; })) {
-                            selectedChain = [];  // Deselect on re-click
+                            selectedChain = [];
+            drillFetched = {};   // 新树:补拉缓存作废(反馈轮14#4)  // Deselect on re-click
                         } else {
                             selectedChain = chain;
                         }
@@ -710,6 +767,15 @@ Rectangle {
                     Text { text: "子目录 · 按大小"; font.pixelSize: 12; font.bold: true }
                     Rectangle { Layout.fillWidth: true; height: 1; color: "#e8e8e8"; Layout.bottomMargin: 4 }
 
+                    // 反馈轮14#4:真空目录的占位——外环被截断的节点补拉
+                    // 后仍空,才显示"无子目录"(不再是无声空白)。
+                    Text {
+                        visible: childList.count === 0 && !root.drillPending
+                        Layout.topMargin: 10
+                        text: "（无子目录）"
+                        font.pixelSize: 11; color: "#8b95a0"
+                    }
+
                     // Children list — 反馈轮6#7/#9:ListView 虚拟化(旧
                     // Repeater 首次点击一次性实例化全部子行 → 卡顿的元
                     // 凶),行高 46 + 顶部留白;悬停只换底色,不再上移
@@ -724,6 +790,7 @@ Rectangle {
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                         model: {
+                            root.treeVersion;   // 反馈轮14#4:原地并入的子树也要刷新
                             var node = selectedNode();
                             return node ? (node.children || []) : [];
                         }

@@ -12,17 +12,30 @@ ComboBox {
     font.pixelSize: 11
 
     // 反馈轮12#1:弹层宽度按最长选项自适应(旧=控件宽度,"跟随系统"
-    // 被截成"跟...统")。TextMetrics 量 textAt(i),文本模型和
-    // textRole 对象模型都覆盖。
+    // 被截成"跟...统")。反馈轮14#6:闭合控件本身也按最长项撑宽。
+    // 量宽必须命令式(onModelChanged 里算),不能写绑定——绑定链
+    // implicitWidth ← longestItemWidth ← model 读取会实例化内部
+    // delegateModel → 又回头依赖宽度,QML 引擎报 Binding loop。
     TextMetrics { id: cbTm; font: control.font }
-    property real longestItemWidth: {
+    property real longestItemWidth: 0
+    function recomputeLongest() {
         var w = 0;
-        for (var i = 0; i < count; i++) {
-            cbTm.text = textAt(i) || "";
-            w = Math.max(w, cbTm.advanceWidth);
+        var m = control.model;
+        if (m && m.length !== undefined) {
+            for (var i = 0; i < m.length; i++) {
+                var it = m[i];
+                var t = (control.textRole && it && it[control.textRole] !== undefined)
+                        ? it[control.textRole] : it;
+                cbTm.text = (t === null || t === undefined) ? "" : String(t);
+                w = Math.max(w, cbTm.advanceWidth);
+            }
         }
-        return w;
+        control.longestItemWidth = w;
     }
+    onModelChanged: recomputeLongest()
+    onTextRoleChanged: recomputeLongest()
+    Component.onCompleted: recomputeLongest()
+    implicitWidth: Math.max(120, longestItemWidth + 44)
 
     background: Rectangle {
         radius: 8
@@ -81,7 +94,7 @@ ComboBox {
 
     popup: Popup {
         y: control.height + 4
-        width: Math.max(control.width, control.longestItemWidth + 40)
+        width: Math.max(control.width, control.longestItemWidth + 64, 200)
         padding: 6
         implicitHeight: Math.min(contentItem.implicitHeight + 12, 320)
 

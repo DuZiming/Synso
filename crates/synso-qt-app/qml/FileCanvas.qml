@@ -73,7 +73,10 @@ Rectangle {
     // ── 瀑布流布局状态(根级;反馈轮13#1:列数自适应铺满宽度) ──
     readonly property bool imageMode: scopeIsImage()
     readonly property real wfGap: 12
-    readonly property real wfEffColWidth: 220   // relayout 按实际宽度摊算
+    // 反馈轮14#1:必须可写——wfRelayout 按窗口宽度摊算列宽;之前误标
+    // readonly,对 readonly 属性赋值会抛异常并中止整个 wfRelayout,
+    // wfPos 永远为空,所有卡片堆在 (0,0)(只见一张、顶部被裁、无滚动)。
+    property real wfEffColWidth: 220   // relayout 按实际宽度摊算
     property var wfHeights: ({})      // row -> 已加载图高(未加载默认 260)
     property var wfPos: ({})          // row -> {x, y}
     property real wfTotalHeight: 0
@@ -105,11 +108,14 @@ Rectangle {
         wfPosVersion++;
     }
 
-    onImageModeChanged: if (imageMode) wfRelayout()
+    // 反馈轮14#1:进图片页重置滚动位置再排;宽度和行数变化都触发重排
+    // (totalCountChanged 兜底所有行到达路径:reset/insert/翻页)。
+    onImageModeChanged: if (imageMode) { waterfall.contentY = 0; wfRelayout() }
     onWidthChanged: if (imageMode) wfRelayout()
     Connections {
         target: fileModel
         function onRowsInserted() { if (root.imageMode) root.wfRelayout() }
+        function onTotalCountChanged() { if (root.imageMode) root.wfRelayout() }
         function onModelReset() {
             root.wfHeights = {};
             root.wfPos = {};
@@ -380,6 +386,17 @@ Rectangle {
                     color: "#f0f2f5"
                 }
 
+                // 反馈轮14#3:行级 MouseArea 必须声明在 RowLayout 之前——
+                // 后声明的兄弟盖在上面,放后面会偷走播放按钮的点击
+                // (音频页点播放没反应)。现在按钮(在 RowLayout 内)在上层
+                // 先收点击,文本区不收鼠标、落到这里做行选中。
+                MouseArea {
+                    id: ma
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: listView.currentIndex = index
+                }
+
                 RowLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 8
@@ -456,13 +473,6 @@ Rectangle {
                         Layout.preferredWidth: root.sizeColWidth - 13
                     }
                 }
-
-                MouseArea {
-                    id: ma
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: listView.currentIndex = index
-                }
             }
         }
 
@@ -497,6 +507,9 @@ Rectangle {
                     // 悬停弱浮起;卡片之间由 wfGap 分隔,不重叠;无文件名。
                     delegate: Item {
                         id: wfCell
+                        // 反馈轮14#1:没有位置的行不显示(布局未跑时禁止
+                        // 全部堆在 (0,0) 顶出一张的假象)。
+                        visible: root.wfPos[index] !== undefined
                         // 重排动画(反馈轮13#1):窗口变宽/新图定高时
                         // 卡片滑到新位置,而不是瞬跳。
                         x: { root.wfPosVersion; var p = root.wfPos[index]; return p ? p.x : 0 }

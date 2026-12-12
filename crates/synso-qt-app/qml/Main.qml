@@ -25,6 +25,15 @@ ApplicationWindow {
         if (currentPage === "settings") settingsView.reloadFromEngine();
     }
 
+    // 反馈轮14:冒烟直进分类(SYNSO_START_SCOPE=image|video|audio|doc)。
+    // 引擎 open 前设 scope,fileModel reload 会带着 scope 走;左栏
+    // selectedIndex 不追(仅影响高亮,不影响页面本身)。
+    Component.onCompleted: {
+        if (typeof startScope !== 'undefined' && startScope !== "") {
+            fileModel.scopeJson = '{"kind":"byType","value":{"t":"' + startScope + '"}}';
+        }
+    }
+
     // ── 光域背景 ──
     Rectangle {
         anchors.fill: parent

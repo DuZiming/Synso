@@ -8,16 +8,63 @@
 #include <QPainter>
 #include <QTimer>
 #include <QDebug>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
 
 #include "engine_bridge.h"
 #include "filemodel.h"
 #include "dedupmodel.h"
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <dbghelp.h>
+#pragma comment(lib, "dbghelp.lib")
+
+// ── 反馈轮14#2:Alt+Tab 切前台"闪退"无处取证(事件日志/WER/转储全空)。
+// 装两道证据网,下次再退就能定位:
+//   1) 未处理异常 → %APPDATA%/com.synso.app/crash-<时间>.dmp 迷你转储;
+//   2) 正常退出 → exit.log 记一行时间戳。再发生时:有 dump 无 exit 行
+//      = 真崩溃(拿栈);有 exit 行 = 某条路径干净退出了(查调用方)。
+static QString appDataDir() {
+    return qEnvironmentVariable("APPDATA") + "/com.synso.app";
+}
+
+static LONG WINAPI synsoCrashDump(EXCEPTION_POINTERS* ep) {
+    QDir().mkpath(appDataDir());
+    const QString path = appDataDir() + "/crash-" +
+        QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss") + ".dmp";
+    HANDLE f = CreateFileW((const wchar_t*)path.utf16(), GENERIC_WRITE, 0,
+                           nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f != INVALID_HANDLE_VALUE) {
+        MINIDUMP_EXCEPTION_INFORMATION mei;
+        mei.ThreadId = GetCurrentThreadId();
+        mei.ExceptionPointers = ep;
+        mei.ClientPointers = FALSE;
+        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f,
+                          MiniDumpWithDataSegs, &mei, nullptr, nullptr);
+        CloseHandle(f);
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName("Synso");
     // 反馈轮3#6:退出只走托盘菜单 — closing/hiding windows never quits.
     app.setQuitOnLastWindowClosed(false);
+#ifdef Q_OS_WIN
+    SetUnhandledExceptionFilter(synsoCrashDump);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, []() {
+        QDir().mkpath(appDataDir());
+        QFile ef(appDataDir() + "/exit.log");
+        if (ef.open(QIODevice::Append | QIODevice::Text)) {
+            ef.write(QDateTime::currentDateTime().toString(
+                         "yyyy-MM-dd hh:mm:ss ").toUtf8() + "clean exit\n");
+        }
+    });
+#endif
 
     // Debug aid: SYNSO_DEBUG_LOG=<path> redirects stderr (QML warnings,
     // qDebug) to a file — GUI-subsystem builds send Qt messages to
@@ -58,6 +105,10 @@ int main(int argc, char* argv[]) {
     // Deep-link start page for smoke tests (SYNSO_START_PAGE=capacity|dedup|settings).
     engine.rootContext()->setContextProperty(
         "startPage", qEnvironmentVariable("SYNSO_START_PAGE"));
+    // 反馈轮14:冒烟直进分类页(SYNSO_START_SCOPE=image|video|audio|doc),
+    // 不用再自动化点开折叠左栏。
+    engine.rootContext()->setContextProperty(
+        "startScope", qEnvironmentVariable("SYNSO_START_SCOPE"));
 
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed,

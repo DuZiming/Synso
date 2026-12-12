@@ -41,8 +41,10 @@ void EngineBridge::forceForeground(QObject* win) {
 }
 
 // 反馈轮13#5:系统 MCI 单流音频。alias 固定 synsoaudio——open 新文件
-// 前先 close,天然实现"点 B 时 A 停"。type mpegvideo 走 DirectShow/
-// 系统解码器,mp3/wma/wav/m4a/flac 都在覆盖面内。
+// 前先 close,天然实现"点 B 时 A 停"。
+// 反馈轮14#3:open 不再写死 type mpegvideo——MCI 按扩展名自动选设备
+// (wav→waveaudio, mp3→mpegvideo),写死会在部分机器上 wav 打不开,
+// 表现就是"点播放没反应"。失败路径补 qWarning,下次有据可查。
 namespace {
 bool mciSend(const wchar_t* cmd) {
     return mciSendStringW(cmd, nullptr, 0, nullptr) == 0;
@@ -56,14 +58,30 @@ QString mciStatus() {
 
 void EngineBridge::audioPlay(const QString& path) {
     mciSend(L"close synsoaudio");
-    const QString cmd = QStringLiteral("open \"") + path + QStringLiteral("\" type mpegvideo alias synsoaudio");
-    if (!mciSend(reinterpret_cast<const wchar_t*>(cmd.utf16()))) return;
-    mciSend(L"play synsoaudio");
+    const QString cmd = QStringLiteral("open \"") + path + QStringLiteral("\" alias synsoaudio");
+    if (!mciSend(reinterpret_cast<const wchar_t*>(cmd.utf16()))) {
+        wchar_t err[128] = {0};
+        mciGetErrorStringW(mciSendStringW(reinterpret_cast<const wchar_t*>(cmd.utf16()), nullptr, 0, nullptr), err, 128);
+        qWarning() << "MCI open failed:" << path << "err:" << QString::fromWCharArray(err);
+        return;
+    }
+    m_audioPath = path;
+    if (!mciSend(L"play synsoaudio")) {
+        qWarning() << "MCI play failed:" << path;
+    }
 }
 
 void EngineBridge::audioPause()   { mciSend(L"pause synsoaudio"); }
-void EngineBridge::audioResume()  { mciSend(L"resume synsoaudio"); }
-void EngineBridge::audioStop()    { mciSend(L"close synsoaudio"); }
+// 反馈轮14#3:播完(stopped)或设备不在时,resume 是空操作——补拉
+// m_audioPath 重新 open+play,听完再点一次按钮能从头再播。
+void EngineBridge::audioResume() {
+    if (mciStatus().compare(QStringLiteral("paused"), Qt::CaseInsensitive) == 0) {
+        mciSend(L"resume synsoaudio");
+    } else if (!m_audioPath.isEmpty()) {
+        audioPlay(m_audioPath);
+    }
+}
+void EngineBridge::audioStop()    { mciSend(L"close synsoaudio"); m_audioPath.clear(); }
 
 bool EngineBridge::audioIsPlaying() {
     return mciStatus().compare(QStringLiteral("playing"), Qt::CaseInsensitive) == 0;
