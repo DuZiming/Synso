@@ -22,7 +22,7 @@ Rectangle {
     // ── Collapse state machine ──
     property bool pinned: false            // manual fix (toggle button)
     property bool pinnedExpanded: true     // the fixed state
-    readonly property bool expanded: pinned ? pinnedExpanded : railMa.hovered
+    readonly property bool expanded: pinned ? pinnedExpanded : railMa.containsMouse
     readonly property int effectiveWidth: expanded ? 200 : 48
     // Width animation lives in Main.qml (Behavior on Layout.preferredWidth):
     // Behaviors on readonly properties are not reliable.
@@ -47,9 +47,15 @@ Rectangle {
         railCounts = [fileModel.totalCount, 0, 0, 0, 0];
     }
 
-    // Hover area drives auto mode (HoverHandler: `hovered`, not
-    // MouseArea's `containsMouse`).
-    HoverHandler { id: railMa }
+    // Hover detection for auto mode. A MouseArea with NoButton (never
+    // grabs clicks) — the HoverHandler variant's `hovered` stuck true
+    // after the width shrank with no Behavior smoothing the transition.
+    MouseArea {
+        id: railMa
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.NoButton
+    }
 
     // ── Inline SVG icon (B2 §4: 1.7px round line, no files) ──
     component RailIcon : Item {
@@ -122,33 +128,87 @@ Rectangle {
         anchors.margins: 8
         spacing: 4
 
-        // ── Wordmark (S tile shrinks when collapsed) ──
-        Row {
-            spacing: 8
-            leftPadding: 2
-            Rectangle {
-                width: root.expanded ? 28 : 30
-                height: 28; radius: 8
-                gradient: Gradient {
-                    GradientStop { position: 0; color: "#2e8a76" }
-                    GradientStop { position: 1; color: "#1f6455" }
+        // ── Wordmark + 收起/展开按钮(反馈轮3#2) ──
+        Item {
+            width: parent.width
+            height: 30
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 2
+                spacing: 8
+                Rectangle {
+                    width: root.expanded ? 28 : 30
+                    height: 28; radius: 8
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: "#2e8a76" }
+                        GradientStop { position: 1; color: "#1f6455" }
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        text: "S"; color: "white"
+                        font.bold: true; font.pixelSize: 14
+                    }
                 }
                 Text {
-                    anchors.centerIn: parent
-                    text: "S"; color: "white"
-                    font.bold: true; font.pixelSize: 14
+                    text: "Synso"
+                    font.pixelSize: 15; font.bold: true
+                    visible: root.expanded
+                    anchors.verticalCenter: parent.verticalCenter
                 }
             }
-            Text {
-                text: "Synso"
-                font.pixelSize: 15; font.bold: true
+
+            // 收起按钮(展开态,右上角)
+            Rectangle {
                 visible: root.expanded
+                anchors.right: parent.right
+                anchors.rightMargin: 2
                 anchors.verticalCenter: parent.verticalCenter
+                width: 26; height: 26; radius: 7
+                color: collapseMa.containsMouse ? "#f0f0f0" : "transparent"
+                Text {
+                    anchors.centerIn: parent
+                    text: "⟨"; font.pixelSize: 13; color: "#59626d"
+                }
+                MouseArea {
+                    id: collapseMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: { root.pinnedExpanded = false; root.pinned = true; }
+                }
             }
         }
 
-        // 反馈#2:logo 与系统资料库之间拉开距离
-        Item { height: 20 }
+        // 展开按钮(收起态,居中)
+        Rectangle {
+            visible: !root.expanded
+            width: 30; height: 26; radius: 7
+            anchors.horizontalCenter: parent.horizontalCenter
+            color: expandMa.containsMouse ? "#f0f0f0" : "transparent"
+            Text {
+                anchors.centerIn: parent
+                text: "⟩"; font.pixelSize: 13; color: "#59626d"
+            }
+            MouseArea {
+                id: expandMa
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: { root.pinnedExpanded = true; root.pinned = true; }
+            }
+        }
+
+        // 反馈轮3#1:logo 与系统资料库之间的分栏线
+        Item { height: 12 }
+        Rectangle {
+            height: 1
+            width: parent.width - 16
+            anchors.horizontalCenter: parent.horizontalCenter
+            color: "#e4e7ec"
+            visible: root.expanded
+        }
+        Item { height: 8 }
 
         // ── 系统资料库 group header ──
         Rectangle {
@@ -284,32 +344,10 @@ Rectangle {
 
         Item { height: 4 }
 
-        // ── Collapse toggle + pin ──
+        // ── Pin(回到自动收起模式;收起/展开按钮在顶部,反馈轮3#2) ──
         Row {
             spacing: 2
             leftPadding: 2
-
-            Rectangle {
-                width: root.expanded ? 34 : 32
-                height: 28; radius: 8
-                color: toggleMa.containsMouse ? "#f0f0f0" : "transparent"
-                Text {
-                    anchors.centerIn: parent
-                    text: root.expanded ? "⟨" : "⟩"
-                    font.pixelSize: 13; color: "#59626d"
-                }
-                MouseArea {
-                    id: toggleMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        // Manual toggle FIXES the state (feedback #6).
-                        root.pinnedExpanded = !root.expanded;
-                        root.pinned = true;
-                    }
-                }
-            }
 
             Rectangle {
                 width: 28; height: 28; radius: 8
