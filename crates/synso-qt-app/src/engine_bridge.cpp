@@ -49,10 +49,11 @@ SynsoBrowseResult EngineBridge::browse(const QByteArray& scopeJson,
                         sortDesc ? 1 : 0, offset, limit);
 }
 
-SynsoBrowseResult EngineBridge::search(const QString& query, int sortKey,
-                                        bool sortDesc, int offset, int limit) {
+SynsoBrowseResult EngineBridge::search(const QString& query, const QString& scopeJson,
+                                        int sortKey, bool sortDesc, int offset, int limit) {
     if (!m_handle) return {};
-    return synso_search(m_handle, query.toUtf8().constData(), sortKey,
+    return synso_search(m_handle, query.toUtf8().constData(),
+                        scopeJson.toUtf8().constData(), sortKey,
                         sortDesc ? 1 : 0, offset, limit);
 }
 

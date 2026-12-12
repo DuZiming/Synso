@@ -73,9 +73,9 @@ void FileModel::reload() {
     if (!bridge) return;
 
     if (searchMode()) {
-        // Search mode: relevance (-1) or a column sort via the FFI's
-        // sorted path.
-        auto result = bridge->search(m_query, m_searchSortKey,
+        // 反馈轮5#4: search respects the rail's current category — the
+        // scope filters the match set inside the engine.
+        auto result = bridge->search(m_query, m_scopeJson, m_searchSortKey,
                                      m_searchSortDesc, 0, 1);
         m_total = result.total;
         bridge->freeBrowseResult(&result);
@@ -89,6 +89,7 @@ void FileModel::reload() {
 
     m_cache.clear();
     m_cacheStart = -1;
+    m_visible = PAGE_STEP;  // 反馈轮5#3: fresh view starts at one page
 
     beginResetModel();
     endResetModel();
@@ -97,7 +98,18 @@ void FileModel::reload() {
 
 int FileModel::rowCount(const QModelIndex& parent) const {
     if (parent.isValid()) return 0;
-    return static_cast<int>(qMin<qint64>(m_total, 2000000));
+    return static_cast<int>(qMin<qint64>(m_visible, m_total));
+}
+
+void FileModel::loadMore() {
+    const int oldCount = rowCount({});
+    if (oldCount >= static_cast<int>(qMin<qint64>(m_visible, m_total))) return;
+    const int newCount = static_cast<int>(
+        qMin<qint64>(m_visible + PAGE_STEP, m_total));
+    if (newCount <= oldCount) return;
+    beginInsertRows(QModelIndex(), oldCount, newCount - 1);
+    m_visible = newCount;
+    endInsertRows();
 }
 
 void FileModel::fetchPage(int offset, int limit) const {
@@ -106,8 +118,8 @@ void FileModel::fetchPage(int offset, int limit) const {
 
     SynsoBrowseResult result;
     if (searchMode()) {
-        result = bridge->search(m_query, m_searchSortKey, m_searchSortDesc,
-                                offset, limit);
+        result = bridge->search(m_query, m_scopeJson, m_searchSortKey,
+                                m_searchSortDesc, offset, limit);
     } else {
         result = bridge->browse(m_scopeJson.toUtf8(), m_sortKey,
                                   m_sortDesc, offset, limit);

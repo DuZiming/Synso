@@ -51,10 +51,12 @@ void synso_free_browse_result(SynsoBrowseResult* result);
 
 // ── Search ──
 // sort_key: -1 = relevance (default); 0..3 = Name/Path/Size/Mtime over
-// the full match set.
+// the full match set. scope_json filters through the browse bucket
+// predicate (the rail's current category; "" = all).
 
 SynsoBrowseResult synso_search(SynsoEngineHandle* handle,
                                  const char* query,
+                                 const char* scope_json,
                                  int32_t sort_key, int32_t sort_desc,
                                  int32_t offset, int32_t limit);
 

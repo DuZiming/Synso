@@ -58,6 +58,9 @@ public:
     // Public reload: the quick window refreshes its recent-entries list
     // on each summon (its initial 200ms reload races the engine open).
     Q_INVOKABLE void reload();
+    // 反馈轮5#3:分页——rowCount 只暴露已加载的行(每步 200),QML 触底
+    // 调 loadMore() 追加下一页;totalCount 仍是全量(标签用)。
+    Q_INVOKABLE void loadMore();
 
 signals:
     void totalCountChanged();
@@ -80,9 +83,11 @@ private:
     int m_searchSortKey = -1; // relevance
     bool m_searchSortDesc = false;
     qint64 m_total = 0;
+    int m_visible = 200;  // rows exposed to the view (grows via loadMore)
 
     // Batch cache (200 rows per FFI call)
     static constexpr int CACHE_ROWS = 200;
+    static constexpr int PAGE_STEP = 200;
     struct CachedRow {
         qint64 id;
         QString name;
