@@ -6,7 +6,7 @@
 // counts.
 
 use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_int};
+use std::os::raw::c_char;
 use std::path::PathBuf;
 
 use synso_core::{
@@ -86,7 +86,10 @@ pub extern "C" fn synso_engine_open(db_path: *const c_char) -> *mut EngineHandle
         return std::ptr::null_mut();
     }
     match Engine::open(&path_str, EngineOptions::default()) {
-        Ok(engine) => Box::into_raw(Box::new(EngineHandle { engine })),
+        Ok(engine) => {
+            doublectrl::spawn_once();
+            Box::into_raw(Box::new(EngineHandle { engine }))
+        }
         Err(e) => {
             eprintln!("synso-ffi: engine open failed: {e}");
             std::ptr::null_mut()
@@ -132,6 +135,7 @@ pub extern "C" fn synso_browse(
     };
 
     let key = match sort_key {
+        -1 => BrowseSortKey::None, // 不排序(反馈轮5#1):natural order
         0 => BrowseSortKey::Name,
         1 => BrowseSortKey::Path,
         2 => BrowseSortKey::Size,
@@ -152,7 +156,14 @@ pub extern "C" fn synso_browse(
     let mut c_items: Vec<SynsoFileItem> = items
         .into_iter()
         .map(|it| {
-            let dir = it.path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+            // 反馈轮9#1:引擎路径用 MAIN_SEPARATOR(Windows 为 '\'),
+            // 只按 '/' 切在 Windows 上永远切不中 → dir_path 空、前端
+            // 只剩文件名。两种分隔符都认。
+            let dir = it
+                .path
+                .rsplit_once(|c| c == '/' || c == '\\')
+                .map(|(d, _)| d.to_string())
+                .unwrap_or_default();
             SynsoFileItem {
                 id: it.id,
                 name: CString::new(it.name).unwrap_or_default().into_raw(),
@@ -204,10 +215,18 @@ pub extern "C" fn synso_free_browse_result(result: *mut SynsoBrowseResult) {
 
 // ── Search ──
 
+/// `sort_key`: -1 = relevance (the default path); 0..3 = Name/Path/
+/// Size/Mtime over the FULL match set (Engine::search_sorted). Hits and
+/// total are shaped exactly like the relevance path. `scope_json` (反馈
+/// 轮5#4) filters the match set through the browse bucket predicate —
+/// the rail's current category applies to search too.
 #[no_mangle]
 pub extern "C" fn synso_search(
     handle: *mut EngineHandle,
     query: *const c_char,
+    scope_json: *const c_char,
+    sort_key: i32,
+    sort_desc: i32,
     offset: i32,
     limit: i32,
 ) -> SynsoBrowseResult {
@@ -224,14 +243,46 @@ pub extern "C" fn synso_search(
         Ok(s) => s,
         Err(_) => return empty,
     };
+    let scope_str: String = if scope_json.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(scope_json) }
+            .to_str()
+            .unwrap_or("")
+            .to_string()
+    };
 
-    let result = handle.engine.search(query_str, offset.max(0) as u32, limit.max(0).max(200) as u32);
+    let result = if sort_key >= 0 && sort_key <= 3 {
+        let key = match sort_key {
+            0 => synso_core::BrowseSortKey::Name,
+            1 => synso_core::BrowseSortKey::Path,
+            2 => synso_core::BrowseSortKey::Size,
+            _ => synso_core::BrowseSortKey::Mtime,
+        };
+        handle.engine.search_sorted_scoped(
+            query_str,
+            &scope_str,
+            key,
+            sort_desc != 0,
+            offset.max(0) as u32,
+            limit.max(0).max(200) as u32,
+        )
+    } else {
+        handle
+            .engine
+            .search_scoped(query_str, &scope_str, offset.max(0) as u32, limit.max(0).max(200) as u32)
+    };
     let count = result.hits.len();
     let mut c_items: Vec<SynsoFileItem> = result
         .hits
         .into_iter()
         .map(|h| {
-            let dir = h.path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+            // 同上(反馈轮9#1):两种分隔符都认,Windows 反斜杠不落空。
+            let dir = h
+                .path
+                .rsplit_once(|c| c == '/' || c == '\\')
+                .map(|(d, _)| d.to_string())
+                .unwrap_or_default();
             SynsoFileItem {
                 id: h.id,
                 name: CString::new(h.name).unwrap_or_default().into_raw(),
@@ -274,6 +325,28 @@ pub extern "C" fn synso_rail_counts(handle: *mut EngineHandle) -> *mut i64 {
 
 // ── Library stats (status bar) ──
 
+/// 反馈轮8#2: the rail's five per-type counts over the SEARCH match set
+/// (the badges while a query is live). Free with `synso_free_i64_array`.
+#[no_mangle]
+pub extern "C" fn synso_search_counts(handle: *mut EngineHandle, query: *const c_char) -> *mut i64 {
+    if handle.is_null() || query.is_null() {
+        return std::ptr::null_mut();
+    }
+    let handle = unsafe { &*handle };
+    let Ok(text) = unsafe { CStr::from_ptr(query) }.to_str() else {
+        return std::ptr::null_mut();
+    };
+    let counts = handle.engine.search_counts(text);
+    let boxed: Box<[i64; 5]> = Box::new([
+        counts[0] as i64,
+        counts[1] as i64,
+        counts[2] as i64,
+        counts[3] as i64,
+        counts[4] as i64,
+    ]);
+    Box::into_raw(boxed) as *mut i64
+}
+
 #[no_mangle]
 pub extern "C" fn synso_library_stats(handle: *mut EngineHandle) -> SynsoLibraryStatsC {
     let null_stats = SynsoLibraryStatsC {
@@ -313,13 +386,29 @@ pub extern "C" fn synso_library_stats(handle: *mut EngineHandle) -> SynsoLibrary
 
 pub type SynsoEventCallback = extern "C" fn(event_type: i32, payload_json: *const c_char);
 
+/// Process-wide callback store: the engine-event forwarder AND the
+/// double-Ctrl fire thread both read it (wave-1 Task 9). Set by
+/// `synso_set_callback`; a null/unset store silently drops events.
+static EVENT_CALLBACK: std::sync::RwLock<Option<SynsoEventCallback>> =
+    std::sync::RwLock::new(None);
+
+/// Fires one callback event from any thread (no-op when unset).
+pub(crate) fn fire_event(type_id: i32, payload: &str) {
+    let guard = EVENT_CALLBACK.read().unwrap();
+    if let Some(cb) = *guard {
+        if let Ok(c_payload) = CString::new(payload) {
+            cb(type_id, c_payload.as_ptr());
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn synso_set_callback(handle: *mut EngineHandle, cb: SynsoEventCallback) {
     if handle.is_null() {
         return;
     }
-    let handle = unsafe { &*handle };
-    let rx = handle.engine.subscribe();
+    *EVENT_CALLBACK.write().unwrap() = Some(cb);
+    let rx = unsafe { &*handle }.engine.subscribe();
     std::thread::Builder::new()
         .name("synso-ffi-event-forwarder".into())
         .spawn(move || {
@@ -348,9 +437,7 @@ pub extern "C" fn synso_set_callback(handle: *mut EngineHandle, cb: SynsoEventCa
                         format!("{{\"groups\":{groups}}}"),
                     ),
                 };
-                if let Ok(c_payload) = CString::new(payload) {
-                    cb(type_id, c_payload.as_ptr());
-                }
+                fire_event(type_id, &payload);
             }
         })
         .ok();
@@ -373,7 +460,7 @@ pub extern "C" fn synso_capacity_tree(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    match handle.engine.size_tree(&root, depth as u8, 12) {
+    match handle.engine.size_tree(&root, depth as u8, 2000) {
         Some(node) => {
             let json = size_node_to_json(&node);
             match CString::new(json) {
@@ -405,46 +492,99 @@ fn size_node_to_json(node: &synso_core::SizeNode) -> String {
 
 // ── Dedup groups (for the dedup view) ──
 
+/// One JSON group row's head (`hash` or `name` + `wasted`), shared by all
+/// three dedup lenses.
+fn dedup_group_json_head(hash: Option<u64>, name: Option<&str>, wasted: u64, size: Option<u64>) -> String {
+    let mut s = String::from("{");
+    if let Some(h) = hash {
+        s.push_str(&format!("\"hash\":{h},"));
+    }
+    if let Some(n) = name {
+        s.push_str(&format!("\"name\":\"{}\",", escape_json(n)));
+    }
+    if let Some(sz) = size {
+        s.push_str(&format!("\"size\":{sz},"));
+    }
+    s.push_str(&format!("\"wasted\":{wasted},\"members\":["));
+    s
+}
+
 #[no_mangle]
 pub extern "C" fn synso_dedup_groups(
     handle: *mut EngineHandle,
+    dedup_type: i32,
     offset: i32,
     limit: i32,
 ) -> *mut c_char {
+    use synso_core::{DedupPage, Hit, NameGroupKind, NameGroupPage};
+
     if handle.is_null() {
         return std::ptr::null_mut();
     }
-    let handle = unsafe { &*handle };
-    let page = handle.engine.dedup_groups(offset.max(0) as u32, limit.max(1).max(100) as u32);
+    let name_page: Option<NameGroupPage> = match dedup_type {
+        1 | 2 => {
+            let kind = if dedup_type == 1 { NameGroupKind::SameNameSameExt } else { NameGroupKind::SameNameAnyExt };
+            Some(
+                unsafe { &*handle }.engine.name_groups(kind, offset.max(0) as u32, limit.max(1).max(100) as u32),
+            )
+        }
+        _ => None,
+    };
+    let content_page: Option<DedupPage> = if dedup_type == 0 {
+        Some(unsafe { &*handle }.engine.dedup_groups(offset.max(0) as u32, limit.max(1).max(100) as u32))
+    } else {
+        None
+    };
 
-    // Serialize as JSON: {"total": N, "groups": [...]}
-    let mut s = String::from("{\"total\":");
-    s.push_str(&page.total_alive.to_string());
-    s.push_str(",\"groups\":[");
+    // Serialize as JSON: {"total": N, "groups": [...]} — content groups
+    // carry hash+size (wasted = size*(count-1)); name groups carry
+    // name+wasted. Members are identical in shape:
+    // {id,name,path(dir),size,mtime}.
+    let total = name_page.as_ref().map(|p| p.total).or(content_page.as_ref().map(|p| p.total_alive as u64)).unwrap_or(0);
+    let mut s = format!("{{\"total\":{total},\"groups\":[");
 
-    for (gi, group) in page.groups.iter().enumerate() {
-        if gi > 0 {
+    let mut push_member = |s: &mut String, first: &mut bool, hit: &Hit| {
+        if !*first {
             s.push(',');
         }
+        *first = false;
+        let dir = hit.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
         s.push_str(&format!(
-            "{{\"hash\":{},\"size\":{},\"members\":[",
-            group.hash, group.size
+            "{{\"id\":{},\"name\":\"{}\",\"path\":\"{}\",\"size\":{},\"mtime\":{}}}",
+            hit.id,
+            escape_json(&hit.name),
+            escape_json(dir),
+            hit.size,
+            hit.mtime
         ));
-        for (mi, hit) in group.members.iter().enumerate() {
-            if mi > 0 {
+    };
+
+    if let Some(page) = &name_page {
+        for (gi, group) in page.groups.iter().enumerate() {
+            if gi > 0 {
                 s.push(',');
             }
-            let dir = hit.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            s.push_str(&format!(
-                "{{\"id\":{},\"name\":\"{}\",\"path\":\"{}\",\"size\":{},\"mtime\":{}}}",
-                hit.id,
-                hit.name.replace('\\', "\\\\").replace('"', "\\\""),
-                dir.replace('\\', "\\\\").replace('"', "\\\""),
-                hit.size,
-                hit.mtime
-            ));
+            s.push_str(&dedup_group_json_head(None, Some(&group.name), group.wasted, None));
+            let mut first = true;
+            for m in &group.members {
+                push_member(&mut s, &mut first, m);
+            }
+            s.push_str("]}");
         }
-        s.push_str("]}");
+    }
+    if let Some(page) = &content_page {
+        for (gi, group) in page.groups.iter().enumerate() {
+            if gi > 0 {
+                s.push(',');
+            }
+            let wasted = group.size * group.members.len().saturating_sub(1) as u64;
+            s.push_str(&dedup_group_json_head(Some(group.hash), None, wasted, Some(group.size)));
+            let mut first = true;
+            for m in &group.members {
+                push_member(&mut s, &mut first, m);
+            }
+            s.push_str("]}");
+        }
     }
     s.push_str("]}");
 
@@ -467,6 +607,207 @@ pub extern "C" fn synso_scan_start(handle: *mut EngineHandle) {
 pub extern "C" fn synso_dedup_start(handle: *mut EngineHandle) {
     if !handle.is_null() {
         unsafe { &*handle }.engine.dedup_start();
+    }
+}
+
+// ── Recycle-bin deletion (the dedup decision flow) ──
+
+/// Moves the given file ids to the OS recycle bin and updates the index
+/// in the same step. Returns the count actually deleted; unknown or
+/// already-gone ids are skipped (the engine's rule), `-1` marks a
+/// parameter/engine error. An empty list is a plain `0`.
+#[no_mangle]
+pub extern "C" fn synso_delete_to_trash(handle: *mut EngineHandle, ids: *const i64, ids_len: i32) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    let ids: Vec<synso_core::model::FileId> = if ids.is_null() || ids_len <= 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(ids, ids_len as usize) }.to_vec()
+    };
+    match unsafe { &*handle }.engine.delete_to_trash(&ids) {
+        Ok(n) => n as i32,
+        Err(_) => -1,
+    }
+}
+
+// ── Settings (persisted in the store's meta table) ──
+
+/// The full [`synso_core::Settings`] as JSON (serde field names). Null on
+/// a null handle or serialization failure; free with `synso_free_string`.
+#[no_mangle]
+pub extern "C" fn synso_settings_get(handle: *mut EngineHandle) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    match serde_json::to_string(&unsafe { &*handle }.engine.settings()) {
+        Ok(s) => CString::new(s).unwrap_or_default().into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Persists settings parsed from `settings_json` (missing fields read as
+/// their defaults — send the full object from a read-modify-write).
+/// `0` ok, `1` bad JSON, `2` store error, `-1` bad handle.
+#[no_mangle]
+pub extern "C" fn synso_settings_set(handle: *mut EngineHandle, settings_json: *const c_char) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    if settings_json.is_null() {
+        return 1;
+    }
+    let Ok(json) = unsafe { CStr::from_ptr(settings_json) }.to_str() else {
+        return 1;
+    };
+    let Ok(settings) = serde_json::from_str::<synso_core::Settings>(json) else {
+        return 1;
+    };
+    match unsafe { &*handle }.engine.set_settings(&settings) {
+        Ok(()) => 0,
+        Err(_) => 2,
+    }
+}
+
+/// Live-applies the scan scope: newline-separated volume mount paths and
+/// exclusion globs (empty volumes list = all fixed volumes). Takes effect
+/// on the NEXT scan. `0` ok, `2` engine error, `-1` bad handle.
+#[no_mangle]
+pub extern "C" fn synso_set_scan_options(
+    handle: *mut EngineHandle,
+    volumes_nl: *const c_char,
+    exclusions_nl: *const c_char,
+) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    let split_nl = |p: *const c_char| -> Vec<String> {
+        if p.is_null() {
+            return Vec::new();
+        }
+        unsafe { CStr::from_ptr(p) }
+            .to_string_lossy()
+            .split('\n')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect()
+    };
+    match unsafe { &*handle }
+        .engine
+        .set_scan_options(split_nl(volumes_nl), split_nl(exclusions_nl))
+    {
+        Ok(()) => 0,
+        Err(_) => 2,
+    }
+}
+
+// ── Volume list (status-bar detail popup, capacity map) ──
+
+fn escape_json(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// All fixed local volumes with index coverage, as a JSON array of
+/// `{path,label,total_bytes,available_bytes,used_bytes,indexed_bytes,
+/// unindexed_bytes}`. The overlay fields come from the engine's hot
+/// index (0 when the volume is not indexed); free with
+/// `synso_free_string`.
+#[no_mangle]
+pub extern "C" fn synso_volume_list(handle: *mut EngineHandle) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let handle = unsafe { &*handle };
+    let mut s = String::from("[");
+    for (i, v) in synso_core::list_volumes().iter().enumerate() {
+        let (used, indexed, unindexed) = match handle.engine.volume_overlay(&v.path) {
+            Some(o) => (o.used_bytes, o.indexed_bytes, o.unindexed_bytes),
+            None => (v.total_bytes.saturating_sub(v.available_bytes), 0, 0),
+        };
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&format!(
+            "{{\"path\":\"{}\",\"label\":\"{}\",\"total_bytes\":{},\"available_bytes\":{},\"used_bytes\":{},\"indexed_bytes\":{},\"unindexed_bytes\":{}}}",
+            escape_json(&v.path),
+            escape_json(&v.label),
+            v.total_bytes,
+            v.available_bytes,
+            used,
+            indexed,
+            unindexed
+        ));
+    }
+    s.push(']');
+    match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+mod doublectrl;
+
+// ── Quick-search helpers (wave-1 Task 9) ──
+
+/// The engine's own parse of a query, for the quick window's modifier
+/// chips: `{"ext":...,"min_size":...,"max_size":...,"path_prefix":...}`
+/// with absent fields omitted. Free with `synso_free_string`.
+#[no_mangle]
+pub extern "C" fn synso_parse_preview(handle: *mut EngineHandle, query: *const c_char) -> *mut c_char {
+    if handle.is_null() || query.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(q) = unsafe { CStr::from_ptr(query) }.to_str() else {
+        return std::ptr::null_mut();
+    };
+    let parsed = synso_core::parse_query(q);
+    let mut s = String::from("{");
+    let mut first = true;
+    let mut field = |s: &mut String, first: &mut bool, name: &str, val: String| {
+        if !*first {
+            s.push(',');
+        }
+        *first = false;
+        s.push_str(&format!("\"{name}\":{val}"));
+    };
+    if let Some(ext) = &parsed.ext {
+        field(&mut s, &mut first, "ext", format!("\"{}\"", escape_json(ext)));
+    }
+    if let Some(min) = parsed.min_size {
+        field(&mut s, &mut first, "min_size", min.to_string());
+    }
+    if let Some(max) = parsed.max_size {
+        field(&mut s, &mut first, "max_size", max.to_string());
+    }
+    if let Some(path) = &parsed.path_prefix {
+        field(&mut s, &mut first, "path_prefix", format!("\"{}\"", escape_json(path)));
+    }
+    s.push('}');
+    match CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// The absolute disk path of a file id (for open/reveal/copy), or null
+/// when the id is dead or no scan root resolves it. Free with
+/// `synso_free_string`.
+#[no_mangle]
+pub extern "C" fn synso_file_abs_path(handle: *mut EngineHandle, id: i64) -> *mut c_char {
+    if handle.is_null() {
+        return std::ptr::null_mut();
+    }
+    let engine = &unsafe { &*handle }.engine;
+    let Some(hit) = engine.hit_by_id(id) else {
+        return std::ptr::null_mut();
+    };
+    let Some(abs) = engine.resolve_absolute(&hit.path) else {
+        return std::ptr::null_mut();
+    };
+    match CString::new(abs.to_string_lossy().into_owned()) {
+        Ok(c) => c.into_raw(),
+        Err(_) => std::ptr::null_mut(),
     }
 }
 

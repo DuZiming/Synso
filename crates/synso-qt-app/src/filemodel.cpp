@@ -1,10 +1,16 @@
-#include "filemodel.h"
+﻿#include "filemodel.h"
 #include "engine_bridge.h"
 #include <QDateTime>
 #include <QTimer>
 #include <QDebug>
 
 FileModel::FileModel(QObject* parent) : QAbstractListModel(parent) {
+    // Trash deletions update the hot index synchronously without an
+    // engine event — the bridge's filesChanged() is the reload trigger.
+    if (auto* bridge = EngineBridge::instance()) {
+        QObject::connect(bridge, &EngineBridge::filesChanged,
+                         this, &FileModel::reload);
+    }
     QTimer::singleShot(200, this, &FileModel::reload);
 }
 
@@ -20,8 +26,46 @@ void FileModel::setQuery(const QString& q) {
     m_query = q;
     emit queryChanged();
     emit searchModeChanged();
+    // A fresh search starts at relevance (B2 §10); the user's column
+    // pick applied to the previous query, not this one.
+    if (m_searchSortKey != -1) {
+        m_searchSortKey = -1;
+        emit searchSortKeyChanged();
+    }
+    if (m_searchSortDesc) {
+        m_searchSortDesc = false;
+        emit searchSortDescChanged();
+    }
     // Debounce: reload after 200ms of no typing
     QTimer::singleShot(200, this, &FileModel::reload);
+}
+
+void FileModel::setSortKey(int key) {
+    if (m_sortKey == key) return;
+    m_sortKey = key;
+    emit sortKeyChanged();
+    reload();
+}
+
+void FileModel::setSortDesc(bool desc) {
+    if (m_sortDesc == desc) return;
+    m_sortDesc = desc;
+    emit sortDescChanged();
+    reload();
+}
+
+void FileModel::setSearchSortKey(int key) {
+    if (m_searchSortKey == key) return;
+    m_searchSortKey = key;
+    emit searchSortKeyChanged();
+    reload();
+}
+
+void FileModel::setSearchSortDesc(bool desc) {
+    if (m_searchSortDesc == desc) return;
+    m_searchSortDesc = desc;
+    emit searchSortDescChanged();
+    reload();
 }
 
 void FileModel::reload() {
@@ -29,8 +73,10 @@ void FileModel::reload() {
     if (!bridge) return;
 
     if (searchMode()) {
-        // Search mode: use synso_search
-        auto result = bridge->search(m_query, 0, 1);
+        // 反馈轮5#4: search respects the rail's current category — the
+        // scope filters the match set inside the engine.
+        auto result = bridge->search(m_query, m_scopeJson, m_searchSortKey,
+                                     m_searchSortDesc, 0, 1);
         m_total = result.total;
         bridge->freeBrowseResult(&result);
     } else {
@@ -43,6 +89,7 @@ void FileModel::reload() {
 
     m_cache.clear();
     m_cacheStart = -1;
+    m_visible = PAGE_STEP;  // 反馈轮5#3: fresh view starts at one page
 
     beginResetModel();
     endResetModel();
@@ -51,7 +98,18 @@ void FileModel::reload() {
 
 int FileModel::rowCount(const QModelIndex& parent) const {
     if (parent.isValid()) return 0;
-    return static_cast<int>(qMin<qint64>(m_total, 2000000));
+    return static_cast<int>(qMin<qint64>(m_visible, m_total));
+}
+
+void FileModel::loadMore() {
+    if (m_visible >= m_total) return;  // everything already exposed
+    const int oldCount = rowCount({});
+    const int newCount = static_cast<int>(
+        qMin<qint64>(m_visible + PAGE_STEP, m_total));
+    if (newCount <= oldCount) return;
+    beginInsertRows(QModelIndex(), oldCount, newCount - 1);
+    m_visible = newCount;
+    endInsertRows();
 }
 
 void FileModel::fetchPage(int offset, int limit) const {
@@ -60,7 +118,8 @@ void FileModel::fetchPage(int offset, int limit) const {
 
     SynsoBrowseResult result;
     if (searchMode()) {
-        result = bridge->search(m_query, offset, limit);
+        result = bridge->search(m_query, m_scopeJson, m_searchSortKey,
+                                m_searchSortDesc, offset, limit);
     } else {
         result = bridge->browse(m_scopeJson.toUtf8(), m_sortKey,
                                   m_sortDesc, offset, limit);
@@ -104,7 +163,7 @@ QVariant FileModel::data(const QModelIndex& index, int role) const {
     case NameRole:
         return cr.name;
     case PathRole:
-        return cr.dirPath + "/" + cr.name;
+        return cr.dirPath + "\\" + cr.name;
     case SizeTextRole: {
         double s = static_cast<double>(cr.size);
         if (s < 1024) return QString("%1 B").arg(cr.size);
@@ -130,7 +189,8 @@ QVariant FileModel::detailData(int row, const QString& role) {
     const CachedRow& cr = m_cache[ci];
 
     if (role == "name") return cr.name;
-    if (role == "path") return cr.dirPath + "/" + cr.name;
+    if (role == "path") return cr.dirPath + "\\" + cr.name;
+    if (role == "fileId") return cr.id;
     if (role == "sizeText") {
         double s = static_cast<double>(cr.size);
         if (s < 1024) return QString("%1 B").arg(cr.size);

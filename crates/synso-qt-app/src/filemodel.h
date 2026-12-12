@@ -14,6 +14,14 @@ class FileModel : public QAbstractListModel {
     Q_PROPERTY(QString scopeJson READ scopeJson WRITE setScopeJson NOTIFY scopeJsonChanged)
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
     Q_PROPERTY(bool searchMode READ searchMode NOTIFY searchModeChanged)
+    // Sort axis for BROWSE mode: 0=Name 1=Path 2=Size 3=Mtime (the FFI's
+    // mapping). Writing either property reloads.
+    Q_PROPERTY(int sortKey READ sortKey WRITE setSortKey NOTIFY sortKeyChanged)
+    Q_PROPERTY(bool sortDesc READ sortDesc WRITE setSortDesc NOTIFY sortDescChanged)
+    // Sort axis for SEARCH mode: -1 = relevance (default), 0..3 as above.
+    // Entering a new search resets to relevance (B2 §10).
+    Q_PROPERTY(int searchSortKey READ searchSortKey WRITE setSearchSortKey NOTIFY searchSortKeyChanged)
+    Q_PROPERTY(bool searchSortDesc READ searchSortDesc WRITE setSearchSortDesc NOTIFY searchSortDescChanged)
 
 public:
     enum Roles {
@@ -36,29 +44,50 @@ public:
     QString query() const { return m_query; }
     void setQuery(const QString& q);
     bool searchMode() const { return !m_query.trimmed().isEmpty(); }
+    int sortKey() const { return m_sortKey; }
+    void setSortKey(int key);
+    bool sortDesc() const { return m_sortDesc; }
+    void setSortDesc(bool desc);
+    int searchSortKey() const { return m_searchSortKey; }
+    void setSearchSortKey(int key);
+    bool searchSortDesc() const { return m_searchSortDesc; }
+    void setSearchSortDesc(bool desc);
 
     // Detail data for the right panel (current selection)
     Q_INVOKABLE QVariant detailData(int row, const QString& role);
+    // Public reload: the quick window refreshes its recent-entries list
+    // on each summon (its initial 200ms reload races the engine open).
+    Q_INVOKABLE void reload();
+    // 反馈轮5#3:分页——rowCount 只暴露已加载的行(每步 200),QML 触底
+    // 调 loadMore() 追加下一页;totalCount 仍是全量(标签用)。
+    Q_INVOKABLE void loadMore();
 
 signals:
     void totalCountChanged();
     void scopeJsonChanged();
     void queryChanged();
     void searchModeChanged();
+    void sortKeyChanged();
+    void sortDescChanged();
+    void searchSortKeyChanged();
+    void searchSortDescChanged();
 
 private:
-    void reload();
     void ensureCached(int row) const;
     void fetchPage(int offset, int limit) const;
 
     QString m_scopeJson = "{\"kind\":\"all\"}";
     QString m_query;
-    int m_sortKey = 1; // Path
-    bool m_sortDesc = false;
+    int m_sortKey = 3; // Mtime — 库页默认最新在前(2026-12-12 反馈#4)
+    bool m_sortDesc = true;
+    int m_searchSortKey = -1; // relevance
+    bool m_searchSortDesc = false;
     qint64 m_total = 0;
+    int m_visible = 200;  // rows exposed to the view (grows via loadMore)
 
     // Batch cache (200 rows per FFI call)
     static constexpr int CACHE_ROWS = 200;
+    static constexpr int PAGE_STEP = 200;
     struct CachedRow {
         qint64 id;
         QString name;

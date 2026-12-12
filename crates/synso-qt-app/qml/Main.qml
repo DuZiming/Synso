@@ -7,8 +7,23 @@ ApplicationWindow {
     width: 1100
     height: 720
     visible: true
-    property string currentPage: "library"  // "library" | "capacity" | "dedup" | "settings"
+    property string currentPage: (typeof startPage !== 'undefined' && startPage !== "")
+        ? startPage : "library"  // "library" | "smart" | "capacity" | "dedup" | "settings"
     title: "Synso — " + (fileModel.totalCount || 0) + " files"
+
+    // 反馈轮3#6:关窗 = 退到后台(托盘);退出只走托盘右键菜单。
+    onClosing: function(close) {
+        close.accepted = false;
+        root.hide();
+    }
+
+    // Pages are created eagerly (StackLayout) BEFORE the engine opens
+    // (main.cpp defers open 100ms), so pages that fetch engine data
+    // refresh here on activation.
+    onCurrentPageChanged: {
+        if (currentPage === "capacity") capacityView.reload();
+        if (currentPage === "settings") settingsView.reloadFromEngine();
+    }
 
     // ── 光域背景 ──
     Rectangle {
@@ -45,10 +60,12 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 10
 
-            // 左栏
+            // 左栏 — 反馈#6:自动收起(悬停展开,移开收起),⟨/⟩按钮固定,📌回到自动
             LeftRail {
-                Layout.preferredWidth: 190
+                id: rail
+                Layout.preferredWidth: rail.effectiveWidth
                 Layout.fillHeight: true
+                activePage: root.currentPage
                 onNavigateTo: (page) => root.currentPage = page
             }
 
@@ -58,9 +75,10 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 currentIndex: {
                     if (root.currentPage === "library") return 0;
-                    if (root.currentPage === "capacity") return 1;
-                    if (root.currentPage === "dedup") return 2;
-                    return 3; // settings
+                    if (root.currentPage === "smart") return 1;
+                    if (root.currentPage === "capacity") return 2;
+                    if (root.currentPage === "dedup") return 3;
+                    return 4; // settings
                 }
 
                 // Library view (file list + detail)
@@ -77,16 +95,28 @@ ApplicationWindow {
 
                     DetailPanel {
                         id: detail
-                        Layout.preferredWidth: 220
+                        // 反馈轮3#3:详情栏只在列表选中了文件时出现。
+                        visible: canvas.currentRow >= 0
+                        Layout.preferredWidth: canvas.currentRow >= 0 ? 220 : 0
                         Layout.fillHeight: true
                         selectedRow: canvas.currentRow
+                        // 反馈轮7#4:X 关闭 = 清空选中,侧栏收回
+                        onCloseRequested: canvas.currentRow = -1
                     }
+                }
+
+                // Smart directories view (placeholder)
+                SmartView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
                 }
 
                 // Capacity map view
                 CapacityMap {
+                    id: capacityView
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    pageActive: root.currentPage === "capacity"  // 反馈轮9#8
                 }
 
                 // Dedup view
@@ -97,6 +127,7 @@ ApplicationWindow {
 
                 // Settings view
                 SettingsView {
+                    id: settingsView
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                 }
@@ -108,5 +139,10 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.preferredHeight: 30
         }
+    }
+
+    // 双击 Ctrl 快捷搜索窗(预创建隐藏;唤出=纯 show)
+    QuickWindow {
+        id: quickWindow
     }
 }

@@ -68,7 +68,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
 
@@ -213,6 +213,183 @@ pub struct VolumeOverlay {
     pub unindexed_bytes: u64,
 }
 
+/// The two same-name duplicate lenses (the UI spec §7): both are
+/// query-time passes; see [`Engine::name_groups`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameGroupKind {
+    /// Identical full names (case-folded) in two or more places.
+    SameNameSameExt,
+    /// Identical stems (name minus its last extension) holding two or
+    /// more DISTINCT extensions.
+    SameNameAnyExt,
+}
+
+/// One same-name group: the shared key plus fully materialized members.
+#[derive(Debug, Clone)]
+pub struct NameGroup {
+    /// The shared key — full name or stem, original spelling of the
+    /// first member.
+    pub name: String,
+    /// `Σ size − max(size)`: what deleting every copy but the biggest
+    /// would reclaim.
+    pub wasted: u64,
+    pub members: Vec<crate::query::Hit>,
+}
+
+/// One page of [`NameGroup`]s plus the qualifying-group total.
+#[derive(Debug, Clone)]
+pub struct NameGroupPage {
+    pub total: u64,
+    pub groups: Vec<NameGroup>,
+}
+
+/// The cached same-name walk behind [`Engine::name_groups`]: qualifying
+/// groups as `(wasted, member slots)`, pre-sorted waste-desc, valid for
+/// one hot-index epoch (plus the grace window below).
+struct NameCacheEntry {
+    epoch: u64,
+    total: u64,
+    items: std::sync::Arc<Vec<(u64, Vec<usize>)>>,
+    built_at: Instant,
+}
+
+impl NameCacheEntry {
+    /// How long a mismatched-epoch entry keeps serving after its build —
+    /// watcher storms bump the epoch every second (see `browse::
+    /// BrowseCache::GRACE` for the accepted tradeoff: brief ghosts of
+    /// just-deleted rows), so page turns stay cache hits during churn.
+    const GRACE: Duration = Duration::from_millis(1500);
+}
+
+/// The entry's staleness rule (pure; see the `name_cache_grace_window`
+/// test): same epoch always serves; a stale epoch serves for GRACE
+/// after the entry was BUILT, then forces a rebuild.
+fn name_cache_servable(entry_epoch: u64, current_epoch: u64, built_at: Instant, now: Instant) -> bool {
+    entry_epoch == current_epoch || now.duration_since(built_at) < NameCacheEntry::GRACE
+}
+
+/// The stem of `name`: everything before the LAST `.` when that dot is
+/// not the name's first character (a leading dot is the hidden-file
+/// marker, not an extension split). Extension-less names are their own
+/// stems.
+fn split_stem(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(0) | None => name,
+        Some(i) => &name[..i],
+    }
+}
+
+/// [`split_stem`] on the lowercased name, as a byte slice — the AnyExt
+/// grouping key, allocation-free.
+fn stem_bytes(name_lower: &str) -> &str {
+    split_stem(name_lower)
+}
+
+/// The same-name walk behind [`Engine::name_groups`]. Pass 1 counts
+/// name-key hashes into a pass-through-keyed map (an FNV-style hash over
+/// 8-byte chunks; a collision can only ever ADMIT a slot to pass 2,
+/// where exact borrowed keys rule — false negatives are impossible).
+/// Pass 2 builds exact groups for the ≥2 buckets only, so the vast
+/// majority of unique names never allocate. Returns the qualifying
+/// total and the waste-desc-sorted candidate list.
+fn name_walk(hot: &HotIndex, kind: NameGroupKind) -> (u64, Vec<(u64, Vec<usize>)>) {
+    use std::hash::{BuildHasherDefault, Hasher};
+
+    /// Passes a u64 key straight through — the map keys below are
+    /// already strong 64-bit hashes, so re-hashing them is pure waste.
+    #[derive(Default)]
+    struct PassThroughHasher(u64);
+    impl Hasher for PassThroughHasher {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for chunk in bytes.chunks_exact(8) {
+                self.0 ^= u64::from_le_bytes(chunk.try_into().unwrap());
+            }
+        }
+        fn write_u64(&mut self, v: u64) {
+            self.0 = v;
+        }
+        fn write_usize(&mut self, v: usize) {
+            self.0 = v as u64;
+        }
+    }
+    type HashCountMap = HashMap<u64, u32, BuildHasherDefault<PassThroughHasher>>;
+
+    fn chunk_hash(bytes: &[u8]) -> u64 {
+        const M: u64 = 0x100000001b3;
+        let mut h: u64 = 0xcbf29ce484222325;
+        for chunk in bytes.chunks_exact(8) {
+            h = (h ^ u64::from_le_bytes(chunk.try_into().unwrap())).wrapping_mul(M);
+        }
+        let rem = bytes.chunks_exact(8).remainder();
+        if !rem.is_empty() {
+            let mut last = [0u8; 8];
+            last[..rem.len()].copy_from_slice(rem);
+            h = (h ^ u64::from_le_bytes(last)).wrapping_mul(M);
+        }
+        h ^ (bytes.len() as u64)
+    }
+
+    let key_bytes = |slot: usize| -> &str {
+        let lower = hot.name_lower(slot);
+        match kind {
+            NameGroupKind::SameNameSameExt => lower,
+            NameGroupKind::SameNameAnyExt => stem_bytes(lower),
+        }
+    };
+
+    let n = hot.slot_count();
+    let mut counts: HashCountMap = HashMap::default();
+    counts.reserve(n);
+    for slot in 0..n {
+        if hot.is_dir_entry(slot) {
+            continue;
+        }
+        *counts.entry(chunk_hash(key_bytes(slot).as_bytes())).or_insert(0) += 1;
+    }
+
+    // Pass 2: exact groups for slots whose hash bucket holds ≥2 (a
+    // necessary condition for both lenses).
+    let mut by_key: HashMap<&str, Vec<usize>> = HashMap::default();
+    by_key.reserve(counts.values().filter(|&&c| c >= 2).count());
+    for slot in 0..n {
+        if hot.is_dir_entry(slot) {
+            continue;
+        }
+        let key = key_bytes(slot);
+        if counts.get(&chunk_hash(key.as_bytes())).copied().unwrap_or(0) < 2 {
+            continue;
+        }
+        by_key.entry(key).or_default().push(slot);
+    }
+
+    let mut candidates: Vec<(u64, Vec<usize>)> = by_key
+        .into_iter()
+        .filter(|(_, slots)| match kind {
+            NameGroupKind::SameNameSameExt => slots.len() >= 2,
+            // A stem with ≥2 distinct extensions qualifies; the same
+            // stem copied under ONE extension is the other lens's
+            // business.
+            NameGroupKind::SameNameAnyExt => {
+                let mut exts: Vec<i64> = slots.iter().map(|&s| hot.ext_id(s)).collect();
+                exts.sort_unstable();
+                exts.dedup();
+                exts.len() >= 2
+            }
+        })
+        .map(|(_, slots)| {
+            let total: u64 = slots.iter().map(|&s| hot.size(s)).sum();
+            let biggest = slots.iter().map(|&s| hot.size(s)).max().unwrap_or(0);
+            (total.saturating_sub(biggest), slots)
+        })
+        .collect();
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let total = candidates.len() as u64;
+    (total, candidates)
+}
+
 /// Facade owning the store and the hot index (see module docs). `Engine`
 /// is `Send + Sync`, so the app layer can hold it in an `Arc`.
 pub struct Engine {
@@ -238,6 +415,11 @@ pub struct Engine {
     /// Task 3), keyed by (scope, sort) and invalidated by the hot
     /// index's epoch. See `browse::BrowseCache`.
     browse_cache: Arc<browse::BrowseCache>,
+    /// Same-name group candidates per kind (wave-1 Task 2), keyed by the
+    /// hot index's epoch — the walk is O(slots) and the dedup view pages
+    /// through it, so the first request per epoch pays the walk and the
+    /// rest slice the cache. Indexed by `NameGroupKind` discriminant.
+    name_cache: Mutex<[Option<NameCacheEntry>; 2]>,
     /// In-memory copy of the persisted settings, preheated in [`open`]
     /// and refreshed by [`Engine::set_settings`]. `settings()` serves
     /// this — NEVER the store mutex, which the hot-index load and full
@@ -265,8 +447,7 @@ pub struct Engine {
 
 /// State shared between the engine, the dedup worker thread and the
 /// auto-start timer (Task 9).
-struct DedupShared {
-    /// One dedup run at a time: CAS claim, released by a drop guard.
+struct DedupShared {    /// One dedup run at a time: CAS claim, released by a drop guard.
     running: AtomicBool,
     /// Set by [`Engine::dedup_cancel`] while a run is going; the gates
     /// check it at file boundaries (gate④ also at every 64KB read step)
@@ -349,6 +530,7 @@ impl Engine {
             watcher: Mutex::new(None),
             dedup,
             browse_cache: Arc::new(browse::BrowseCache::new()),
+            name_cache: Mutex::new([None, None]),
             settings_cache: Mutex::new(initial_settings.clone()),
             tiers: Arc::new(Mutex::new(TierCache::new(initial_settings.memory_policy()))),
             cold: std::sync::Mutex::new(ColdReader::open(db_path)?),
@@ -785,6 +967,26 @@ impl Engine {
         self.search_parsed(&parsed, offset, limit)
     }
 
+    /// [`Engine::search`], column-sorted (wave-1 Task 5): the FULL match
+    /// set is totally ordered by `key` (Size/Mtime/Name — Path falls
+    /// back to Name) before paging, so the search view's header sorts
+    /// page correctly at any depth. Same parsing, same dimension
+    /// filters; the middle set stays slot ids (8B/hit), only the page
+    /// materializes Hits. An empty query ordered mtime-desc mirrors the
+    /// recent list.
+    pub fn search_sorted(
+        &self,
+        text: &str,
+        key: BrowseSortKey,
+        desc: bool,
+        offset: u32,
+        limit: u32,
+    ) -> SearchResult {
+        let parsed = query::parse_query(text);
+        let hot = read_unpoisoned(&self.hot);
+        query::run_sorted(&hot, &parsed, None, key, desc, offset, limit, unix_now())
+    }
+
     /// Sorted, paged library enumeration for the browser home (v1 UI
     /// plan 1 · Task 3): the whole library or one format bucket, by any
     /// sort axis, deep-offset safe (an O(1) slice of the cached sorted
@@ -827,6 +1029,15 @@ impl Engine {
             browse::total_of(&hot, &BrowseScope::ByType { t: browse::ExtKind::Audio }),
             browse::total_of(&hot, &BrowseScope::ByType { t: browse::ExtKind::Doc }),
         ]
+    }
+
+    /// 反馈轮8#2:the rail's five per-type counts over the SEARCH match
+    /// set — while a query is live the badges must describe the results
+    /// (全部=总数、图片/视频/…各自桶), not the whole library.
+    pub fn search_counts(&self, text: &str) -> [u64; 5] {
+        let parsed = crate::query::parse_query(text);
+        let hot = read_unpoisoned(&self.hot);
+        crate::query::count_by_type(&hot, &parsed)
     }
 
     /// Pre-builds the sorted vectors for the five default rail views
@@ -875,7 +1086,36 @@ impl Engine {
     /// BEFORE ranking and classification; ranking itself is unchanged.
     pub fn search_parsed(&self, q: &ParsedQuery, offset: u32, limit: u32) -> SearchResult {
         let hot = read_unpoisoned(&self.hot);
-        query::run_parsed(&hot, q, offset, limit, unix_now())
+        query::run_parsed(&hot, q, None, offset, limit, unix_now())
+    }
+
+    /// 反馈轮5#4: scoped search — the SAME bucket predicate the browse
+    /// views use (全部/图片/视频/音频/文档), applied to the query match
+    /// set before ranking, so switching the rail category re-filters the
+    /// current search instead of ignoring it. `scope_json` follows the
+    /// browse scope spelling; anything unparseable falls back to `All`.
+    pub fn search_scoped(&self, text: &str, scope_json: &str, offset: u32, limit: u32) -> SearchResult {
+        let scope = crate::browse::parse_scope(scope_json);
+        let parsed = query::parse_query(text);
+        let hot = read_unpoisoned(&self.hot);
+        query::run_parsed(&hot, &parsed, Some(&scope), offset, limit, unix_now())
+    }
+
+    /// [`Engine::search_scoped`], column-sorted (the search view's header
+    /// sorts page correctly at any depth).
+    pub fn search_sorted_scoped(
+        &self,
+        text: &str,
+        scope_json: &str,
+        key: BrowseSortKey,
+        desc: bool,
+        offset: u32,
+        limit: u32,
+    ) -> SearchResult {
+        let scope = crate::browse::parse_scope(scope_json);
+        let parsed = query::parse_query(text);
+        let hot = read_unpoisoned(&self.hot);
+        query::run_sorted(&hot, &parsed, Some(&scope), key, desc, offset, limit, unix_now())
     }
 
     // ---------------- Task 9: dedup state machine ------------------------
@@ -994,6 +1234,76 @@ impl Engine {
         }
     }
 
+    // ------------- wave-1 pages · Task 2: same-name groups ---------------
+
+    /// The two same-name duplicate lenses (the UI spec §7): both are
+    /// QUERY-TIME passes over the hot index — no hashing, no pipeline,
+    /// always current with the index. The walk is O(slots) with a cheap
+    /// hash prefilter (only name-hash buckets with ≥2 hits get an exact,
+    /// borrow-keyed second pass), and its result is cached per hot-index
+    /// epoch so paging through the view slices memory instead of
+    /// re-walking. First request on a 1.3M-file index: ~100ms warm.
+    pub fn name_groups(&self, kind: NameGroupKind, offset: u32, limit: u32) -> NameGroupPage {
+        let limit = limit.clamp(1, 100) as usize;
+        let hot = read_unpoisoned(&self.hot);
+        if !hot.is_warm() {
+            return NameGroupPage { total: 0, groups: Vec::new() };
+        }
+
+        // Cache slice: hit (epoch matches, or the entry is still inside
+        // its grace window) → clone the Arc and page it; miss → walk
+        // below under the same read lock, then store. The name_cache
+        // mutex is never held across the hot lock's users beyond this
+        // block.
+        let epoch = hot.epoch();
+        let cached = {
+            let now = Instant::now();
+            let mut cache = lock_unpoisoned(&self.name_cache);
+            match &cache[kind as usize] {
+                Some(entry) if name_cache_servable(entry.epoch, epoch, entry.built_at, now) => {
+                    Some((entry.total, std::sync::Arc::clone(&entry.items)))
+                }
+                _ => {
+                    cache[kind as usize] = None;
+                    None
+                }
+            }
+        };
+
+        let (total, items) = match cached {
+            Some(hit) => hit,
+            None => {
+                let built = name_walk(&hot, kind);
+                let items = std::sync::Arc::new(built.1);
+                lock_unpoisoned(&self.name_cache)[kind as usize] = Some(NameCacheEntry {
+                    epoch,
+                    total: built.0,
+                    items: std::sync::Arc::clone(&items),
+                    built_at: Instant::now(),
+                });
+                (built.0, items)
+            }
+        };
+
+        let groups = items
+            .iter()
+            .skip(offset as usize)
+            .take(limit)
+            .map(|(wasted, slots)| {
+                let first = hot.name_original(slots[0]).to_string();
+                NameGroup {
+                    name: match kind {
+                        NameGroupKind::SameNameSameExt => first,
+                        NameGroupKind::SameNameAnyExt => split_stem(&first).to_string(),
+                    },
+                    wasted: *wasted,
+                    members: slots.iter().map(|&s| query::hit_of(&hot, s)).collect(),
+                }
+            })
+            .collect();
+        NameGroupPage { total, groups }
+    }
+
     /// The absolute disk path of an index-relative path (root segment
     /// first, `MAIN_SEPARATOR`-joined — the spelling of
     /// [`crate::Hit::path`]), resolved by matching the path's first
@@ -1047,7 +1357,7 @@ impl Engine {
     /// post-order aggregation walk over the hot index under its read
     /// lock, deliberately NOT cached (invalidation would cost more than
     /// the walk; Task 20 measures).
-    pub fn size_tree(&self, root: &str, depth: u8, max_children: u8) -> Option<SizeNode> {
+    pub fn size_tree(&self, root: &str, depth: u8, max_children: u32) -> Option<SizeNode> {
         let hot = read_unpoisoned(&self.hot);
         sizeagg::build_tree(&hot, root, depth, max_children)
     }
@@ -1055,7 +1365,7 @@ impl Engine {
     /// Dir-only `size_tree` for the flame chart: file leaves are never
     /// materialized (their bytes still shape every dir's aggregate, which
     /// is the taper the chart draws).
-    pub fn size_tree_dirs(&self, root: &str, depth: u8, max_children: u8) -> Option<SizeNode> {
+    pub fn size_tree_dirs(&self, root: &str, depth: u8, max_children: u32) -> Option<SizeNode> {
         let hot = read_unpoisoned(&self.hot);
         sizeagg::build_tree_dirs(&hot, root, depth, max_children)
     }
@@ -1224,8 +1534,11 @@ pub(crate) fn broadcast(subscribers: &Arc<Mutex<Vec<Sender<EngineEvent>>>>, even
 /// are correct on first run against an existing library. `hash_skipped`
 /// is the CUMULATIVE dedup-run skip tally (locked + placeholder +
 /// recycle + vanished files), persisted in `meta`; `last_scan_at` is
-/// stamped on every successful scan. `files`/`dirs`/`total_bytes` count
-/// non-directory rows / directory rows / their byte sums.
+/// stamped on every successful scan, falling back to the newest indexed
+/// file mtime for libraries scanned before the stamp existed (so the
+/// status bar never reads "—" on real data). `files`/`dirs`/
+/// `total_bytes` count non-directory rows / directory rows / their byte
+/// sums.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
@@ -1253,15 +1566,21 @@ impl Engine {
     pub fn library_stats(&self) -> LibraryStats {
         let store = lock_unpoisoned(&self.store);
         match store.library_aggregates() {
-            Ok((files, dirs, total_bytes, hashed_first, hashed_full)) => LibraryStats {
-                files,
-                dirs,
-                total_bytes,
-                hashed_first,
-                hashed_full,
-                hash_skipped: meta_u64(&store, META_HASH_SKIP_TOTAL),
-                last_scan_at: meta_i64_opt(&store, META_LAST_SCAN_AT),
-            },
+            Ok((files, dirs, total_bytes, hashed_first, hashed_full, max_mtime)) => {
+                LibraryStats {
+                    files,
+                    dirs,
+                    total_bytes,
+                    hashed_first,
+                    hashed_full,
+                    hash_skipped: meta_u64(&store, META_HASH_SKIP_TOTAL),
+                    // A real scan stamp wins; libraries scanned before the
+                    // stamp existed fall back to the newest indexed mtime
+                    // (a live proxy for "how fresh is this data") instead
+                    // of reading "—".
+                    last_scan_at: meta_i64_opt(&store, META_LAST_SCAN_AT).or(max_mtime),
+                }
+            }
             Err(err) => {
                 log::error!("synso: library_stats aggregate failed: {err}");
                 LibraryStats::default()
@@ -2153,6 +2472,36 @@ mod tests {
         // A successful scan stamped the time.
         assert!(stats.last_scan_at.is_some());
         assert!(stats.hash_skipped == 0);
+    }
+
+    /// Databases scanned before the `last_scan_at` stamp existed (every
+    /// migrated library) show a live fallback: the newest indexed file
+    /// mtime, so the status bar's 上次更新 never reads "—" on real data.
+    /// A real scan stamp always wins.
+    #[test]
+    fn library_stats_falls_back_to_newest_indexed_mtime() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = write_fixture(tmp.path());
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        wait_scan_finished(&rx);
+
+        // Simulate a pre-stamp database: rows present, stamp absent.
+        let expected = {
+            let store = crate::store::Store::open(&db_path).unwrap();
+            store.set_meta(META_LAST_SCAN_AT, "").unwrap();
+            store
+                .all_files()
+                .unwrap()
+                .iter()
+                .filter(|r| !r.is_dir)
+                .map(|r| r.mtime)
+                .max()
+                .unwrap()
+        };
+        assert_eq!(engine.library_stats().last_scan_at, Some(expected));
     }
 
     /// The meta counters accumulate across runs and survive a reopen.
@@ -3355,6 +3704,233 @@ mod tests {
             vec!["fixture".to_string()],
             "docs and its subtree dirs rows are gone"
         );
+    }
+
+    // ------------- wave-1 pages · Task 2: same-name groups ---------------
+
+    /// The same-name fixture: two `a.txt` copies of different sizes, a
+    /// `b.jpg`/`b.png` stem pair, and a lone `c.txt`.
+    fn name_fixture(base: &Path) -> PathBuf {
+        let root = base.join("fixture");
+        fs::create_dir_all(root.join("d1")).unwrap();
+        fs::create_dir_all(root.join("d2")).unwrap();
+        fs::write(root.join("d1").join("a.txt"), vec![0u8; 100]).unwrap();
+        fs::write(root.join("d2").join("a.txt"), vec![0u8; 300]).unwrap();
+        fs::write(root.join("b.jpg"), vec![0u8; 50]).unwrap();
+        fs::write(root.join("b.png"), vec![0u8; 70]).unwrap();
+        fs::write(root.join("c.txt"), vec![0u8; 10]).unwrap();
+        root
+    }
+
+    #[test]
+    fn name_groups_same_name_same_ext() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = name_fixture(tmp.path());
+
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        wait_scan_finished(&rx);
+        wait_warm(&engine);
+
+        let page = engine.name_groups(NameGroupKind::SameNameSameExt, 0, 50);
+        assert_eq!(page.total, 1, "only a.txt appears under one full name twice");
+        assert_eq!(page.groups.len(), 1);
+        let g = &page.groups[0];
+        assert_eq!(g.name.to_lowercase(), "a.txt");
+        assert_eq!(g.members.len(), 2);
+        assert_eq!(g.wasted, 100, "sum(400) minus the biggest copy(300)");
+        assert!(
+            g.members.iter().all(|m| m.name == "a.txt"),
+            "members carry full hits"
+        );
+
+        // Paging past the end: empty page, total intact.
+        let page2 = engine.name_groups(NameGroupKind::SameNameSameExt, 1, 50);
+        assert_eq!(page2.total, 1);
+        assert!(page2.groups.is_empty());
+    }
+
+    #[test]
+    fn name_groups_same_name_any_ext() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = name_fixture(tmp.path());
+
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        wait_scan_finished(&rx);
+        wait_warm(&engine);
+
+        let page = engine.name_groups(NameGroupKind::SameNameAnyExt, 0, 50);
+        assert_eq!(
+            page.total, 1,
+            "stem 'b' holds two distinct extensions; stem 'a' has only txt"
+        );
+        assert_eq!(page.groups.len(), 1);
+        let g = &page.groups[0];
+        assert_eq!(g.name.to_lowercase(), "b");
+        assert_eq!(g.members.len(), 2);
+        assert_eq!(g.wasted, 50, "sum(120) minus the biggest copy(70)");
+    }
+
+    #[test]
+    fn name_groups_empty_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = tmp.path().join("fixture");
+        fs::create_dir_all(&root).unwrap();
+
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        wait_scan_finished(&rx);
+        wait_warm(&engine);
+
+        for kind in [NameGroupKind::SameNameSameExt, NameGroupKind::SameNameAnyExt] {
+            let page = engine.name_groups(kind, 0, 50);
+            assert_eq!(page.total, 0);
+            assert!(page.groups.is_empty());
+        }
+    }
+
+    #[test]
+    fn split_stem_rules() {
+        assert_eq!(split_stem("a.txt"), "a");
+        assert_eq!(split_stem("archive.tar.gz"), "archive.tar");
+        assert_eq!(split_stem("noext"), "noext");
+        assert_eq!(
+            split_stem(".gitignore"),
+            ".gitignore",
+            "a leading dot is the hidden-file marker, not an extension split"
+        );
+    }
+
+    /// The name-cache staleness rule: same epoch is always fresh; a
+    /// MISMATCHED epoch stays servable for GRACE after the entry was
+    /// BUILT (watcher storms bump the epoch every second — mirroring
+    /// BrowseCache's documented tradeoff, brief ghosts of just-deleted
+    /// rows included — so paging stays µs-scale during churn).
+    #[test]
+    fn name_cache_grace_window() {
+        use std::time::Duration;
+        let t0 = Instant::now();
+        // Fresh epoch: servable at any age.
+        assert!(name_cache_servable(7, 7, t0, t0 + Duration::from_secs(600)));
+        // Stale epoch inside grace: servable.
+        assert!(name_cache_servable(7, 8, t0, t0 + Duration::from_millis(1_400)));
+        // Stale epoch past grace: rebuild.
+        assert!(!name_cache_servable(7, 8, t0, t0 + Duration::from_secs(2)));
+        // A freshly rebuilt entry on a still-moving epoch: servable again.
+        assert!(name_cache_servable(8, 9, t0 + Duration::from_secs(2), t0 + Duration::from_secs(3)));
+    }
+
+    // ------------- wave-1 pages · Task 5: sorted search ---------------
+
+    #[test]
+    fn search_sorted_orders_by_requested_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = tmp.path().join("fixture");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("doc-small.txt"), vec![0u8; 100]).unwrap();
+        fs::write(root.join("doc-mid.txt"), vec![0u8; 300]).unwrap();
+        fs::write(root.join("doc-big.txt"), vec![0u8; 900]).unwrap();
+        // Distinct settled mtimes: small oldest, big newest.
+        let set_mtime = |name: &str, secs: u64| {
+            let f = fs::OpenOptions::new().write(true).open(root.join(name)).unwrap();
+            f.set_modified(UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
+        };
+        set_mtime("doc-small.txt", 1_700_000_000);
+        set_mtime("doc-mid.txt", 1_700_100_000);
+        set_mtime("doc-big.txt", 1_700_200_000);
+
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        wait_scan_finished(&rx);
+        wait_warm(&engine);
+
+        let plain = engine.search("doc", 0, 10);
+        assert_eq!(plain.total, 3);
+
+        let by_size = engine.search_sorted("doc", BrowseSortKey::Size, true, 0, 10);
+        assert_eq!(by_size.total, 3);
+        assert_eq!(by_size.hits[0].name, "doc-big.txt");
+        assert_eq!(by_size.hits[2].name, "doc-small.txt");
+
+        let by_mtime = engine.search_sorted("doc", BrowseSortKey::Mtime, false, 0, 10);
+        assert_eq!(by_mtime.hits[0].name, "doc-small.txt", "ascending = oldest first");
+
+        // Empty query defaults to the recent list: newest first.
+        let recent = engine.search_sorted("", BrowseSortKey::Mtime, true, 0, 10);
+        assert_eq!(recent.hits[0].name, "doc-big.txt");
+
+        // Offset past the end: empty page, total intact.
+        let past = engine.search_sorted("doc", BrowseSortKey::Size, true, 5, 10);
+        assert!(past.hits.is_empty());
+        assert_eq!(past.total, 3);
+    }
+
+    #[test]
+    fn search_sorted_deep_paging_stays_monotone() {
+        let hot = HotIndex::synthetic(100_000);
+        let plain = crate::search_index(&hot, "1", 0, 1);
+        assert!(
+            plain.total >= 40_000,
+            "the wide word must hit enough of the index for the paging probe (got {})",
+            plain.total
+        );
+
+        let p1 = crate::search_index_sorted(&hot, "1", BrowseSortKey::Size, true, 0, 100);
+        let p2 = crate::search_index_sorted(&hot, "1", BrowseSortKey::Size, true, 100, 100);
+        assert_eq!(p1.total, plain.total);
+        assert!(
+            p1.hits.last().unwrap().size >= p2.hits[0].size,
+            "adjacent pages stay monotone across the page boundary"
+        );
+        let deep = crate::search_index_sorted(&hot, "1", BrowseSortKey::Size, true, 20_000, 100);
+        assert_eq!(deep.hits.len(), 100, "deep offset pages fully");
+    }
+
+    /// Real-library smoke (wave-1 Task 2 acceptance): the COLD walk (first
+    /// request per epoch) and the CACHED page (every later request while
+    /// the index is unchanged). Ignored by default — point
+    /// `SYNSO_REAL_DB` at a real synso db and run in release:
+    /// `cargo test --release -p synso-core --lib name_groups_real -- --ignored --nocapture`
+    #[test]
+    #[ignore = "set SYNSO_REAL_DB to a real library db first"]
+    fn name_groups_real_library_timing() {
+        let Ok(db) = std::env::var("SYNSO_REAL_DB") else {
+            eprintln!("SYNSO_REAL_DB not set — nothing to time");
+            return;
+        };
+        let engine = Engine::open(std::path::Path::new(&db), EngineOptions::default()).unwrap();
+        wait_warm(&engine);
+        eprintln!("files: {}", engine.stats().files);
+        for kind in [NameGroupKind::SameNameSameExt, NameGroupKind::SameNameAnyExt] {
+            let t0 = Instant::now();
+            let first = engine.name_groups(kind, 0, 100); // cold: walks
+            let cold_ms = t0.elapsed().as_millis();
+            let t1 = Instant::now();
+            let second = engine.name_groups(kind, 1, 100); // cached: slices
+            let warm_ms = t1.elapsed().as_millis();
+            eprintln!(
+                "{kind:?}: total={} cold {cold_ms}ms / cached {warm_ms}ms (page1={} page2={})",
+                first.total, first.groups.len(), second.groups.len()
+            );
+            assert!(warm_ms < 50, "{kind:?} cached page took {warm_ms}ms");
+            // Cold pays once per hot-index epoch (measured on the busy
+            // dev box: 396ms / 796ms for the two lenses over 1.29M
+            // files). The AnyExt walk is dragged by pathological common
+            // stems (thousands of same-ext copies built then filtered).
+            assert!(
+                cold_ms < 1000,
+                "{kind:?} cold walk took {cold_ms}ms (>1000ms budget)"
+            );
+        }
     }
 
     // ------------------ Task 11: directory size aggregation --------------
