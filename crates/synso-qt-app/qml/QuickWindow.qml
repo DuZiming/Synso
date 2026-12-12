@@ -24,6 +24,44 @@ Window {
     property int selectedIndex: -1
     property var parsed: null
     property var menu: null
+    property int ctxHitIndex: -1
+
+    // ── Context-menu row(反馈轮3#7:悬停高亮 + 分隔线 + 可点击) ──
+    component MItem : Rectangle {
+        id: mrow
+        property string label
+        property bool last: false
+        signal chosen()
+        width: parent ? parent.width : 160
+        height: 32
+        radius: 6
+        color: mrowMa.containsMouse ? "#e8f5f0" : "transparent"
+        Text {
+            anchors.left: parent.left
+            anchors.leftMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            text: mrow.label
+            font.pixelSize: 12
+            color: mrowMa.containsMouse ? "#1f6455" : "#2b323c"
+        }
+        Rectangle {
+            visible: !mrow.last
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 6
+            anchors.rightMargin: 6
+            height: 1
+            color: "#eef0f4"
+        }
+        MouseArea {
+            id: mrowMa
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: mrow.chosen()
+        }
+    }
 
     function summon() {
         if (quickWin.visible) return;  // a double while open must not re-show
@@ -202,6 +240,18 @@ Window {
                         }
                     }
 
+                    // 反馈轮3#7:行间分隔线,避免"看着一片"
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 14
+                        anchors.rightMargin: 14
+                        height: 1
+                        color: "#eef0f4"
+                        visible: index < quickModel.totalCount - 1
+                    }
+
                     MouseArea {
                         id: rowMa
                         anchors.fill: parent
@@ -214,7 +264,7 @@ Window {
                                 // Right-click selects first, then opens the
                                 // menu at the WINDOW-relative point, clamped.
                                 quickWin.selectedIndex = index;
-                                ctxMenu.hitIndex = index;
+                                quickWin.ctxHitIndex = index;
                                 var pt = mapToItem(quickWin.contentItem, mouse.x, mouse.y);
                                 quickWin.menu = {
                                     x: Math.max(0, Math.min(pt.x, quickWin.width - 190)),
@@ -247,50 +297,64 @@ Window {
             }
         }
 
-        // ── Context menu ──
-        Popup {
-            id: ctxMenu
-            property int hitIndex: -1
-            x: quickWin.menu ? quickWin.menu.x : 0
-            y: quickWin.menu ? quickWin.menu.y : 0
+        // ── Context menu(反馈轮3#7) ──
+        // A plain overlay INSIDE the window — the old Popup opened a
+        // separate popup window that tripped the Tool window's
+        // active-change dismissal, so hover/clicks never arrived.
+        Item {
+            id: ctxLayer
+            anchors.fill: parent
             visible: quickWin.menu !== null
-            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-            padding: 4
-            background: Rectangle {
-                radius: 8
+            z: 50
+
+            // Click anywhere outside the menu closes it.
+            MouseArea {
+                anchors.fill: parent
+                onClicked: quickWin.menu = null
+            }
+
+            Rectangle {
+                x: quickWin.menu ? quickWin.menu.x : 0
+                y: quickWin.menu ? quickWin.menu.y : 0
+                width: 170
+                height: menuCol.height + 8
+                radius: 9
                 color: "#ffffff"
                 border.color: "#d8dce4"
-            }
 
-            Column {
-                Button {
-                    flat: true
-                    text: "打开"
-                    onClicked: { menuAction("open"); }
-                }
-                Button {
-                    flat: true
-                    text: "打开文件位置"
-                    onClicked: { menuAction("reveal"); }
-                }
-                Button {
-                    flat: true
-                    text: "复制路径"
-                    onClicked: { menuAction("copy"); }
-                }
-            }
+                Column {
+                    id: menuCol
+                    x: 4
+                    y: 4
+                    width: parent.width - 8
 
-            function menuAction(action) {
-                var idx = ctxMenu.hitIndex;
-                quickWin.menu = null;
-                if (idx < 0) return;
-                var id = quickModel.detailData(idx, "fileId");
-                if (!id) return;
-                if (action === "open") { bridge.quickOpen(id); quickWin.dismiss(); }
-                else if (action === "reveal") { bridge.quickReveal(id); quickWin.dismiss(); }
-                else { bridge.quickCopyPath(id); }
+                    MItem {
+                        label: "打开"
+                        onChosen: quickWin.menuAction("open")
+                    }
+                    MItem {
+                        label: "打开文件位置"
+                        onChosen: quickWin.menuAction("reveal")
+                    }
+                    MItem {
+                        label: "复制路径"
+                        last: true
+                        onChosen: quickWin.menuAction("copy")
+                    }
+                }
             }
         }
+    }
+
+    function menuAction(action) {
+        var idx = ctxLayer.visible ? quickWin.ctxHitIndex : -1;
+        quickWin.menu = null;
+        if (idx < 0) return;
+        var id = quickModel.detailData(idx, "fileId");
+        if (!id) return;
+        if (action === "open") { bridge.quickOpen(id); quickWin.dismiss(); }
+        else if (action === "reveal") { bridge.quickReveal(id); quickWin.dismiss(); }
+        else { bridge.quickCopyPath(id); }
     }
 
     // Pending parse refresh (30ms-debounced with the model's own search
