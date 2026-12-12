@@ -18,6 +18,10 @@ Window {
     height: 460
     visible: false
     flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint
+    // 反馈轮6#1:不要挂在主窗的 transientParent 下——主窗隐藏在托盘时,
+    // 激活 Tool 窗会把它的宿主(主窗)一起带出来。独立顶层后点击/激活
+    // 只影响本窗。
+    transientParent: null
     color: "transparent"
     title: "Synso Quick Search"
 
@@ -25,6 +29,41 @@ Window {
     property var parsed: null
     property var menu: null
     property int ctxHitIndex: -1
+
+    function focusInput() {
+        searchInput.forceActiveFocus();
+        searchInput.cursorPosition = searchInput.length;
+    }
+
+    function summon() {
+        if (quickWin.visible) return;  // a double while open must not re-show
+        quickWin.show();
+        quickWin.raise();
+        quickWin.requestActivate();
+        selectedIndex = -1;
+        menu = null;
+        // 反馈轮5#5/6#1:数据重拉放 show 之后;焦点在激活完成后落进
+        // 输入框(不整段高亮,光标在末尾)。Windows 从后台进程显示
+        // 窗口时激活是异步且可能被拒绝的——0/120/350ms 三次重试。
+        summonReload.restart();
+        focusTimer0.restart();
+        focusTimer1.restart();
+        focusTimer2.restart();
+    }
+
+    Timer { id: focusTimer0; interval: 0; onTriggered: if (quickWin.visible) focusInput() }
+    Timer { id: focusTimer1; interval: 120; onTriggered: if (quickWin.visible && !searchInput.activeFocus) focusInput() }
+    Timer { id: focusTimer2; interval: 350; onTriggered: if (quickWin.visible && !searchInput.activeFocus) focusInput() }
+
+    Timer {
+        id: summonReload
+        interval: 0
+        onTriggered: {
+            // Empty query = the recent-entries list; refresh it (the model's
+            // initial reload races the engine's open).
+            if (!quickModel.searchMode) quickModel.reload();
+        }
+    }
 
     // ── Context-menu row(反馈轮3#7:悬停高亮 + 分隔线 + 可点击) ──
     component MItem : Rectangle {
@@ -60,30 +99,6 @@ Window {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: mrow.chosen()
-        }
-    }
-
-    function summon() {
-        if (quickWin.visible) return;  // a double while open must not re-show
-        quickWin.show();
-        quickWin.raise();
-        quickWin.requestActivate();
-        selectedIndex = -1;
-        menu = null;
-        // 反馈轮5#5:数据重拉放 show 之后(0ms Timer)——窗口先出现,
-        // 不被首次重走查卡住;焦点由 onActiveChanged 在激活完成后
-        // 落进输入框(不再全选,光标停在末尾,接着输入)。
-        summonReload.restart();
-        searchInput.forceActiveFocus();
-    }
-
-    Timer {
-        id: summonReload
-        interval: 0
-        onTriggered: {
-            // Empty query = the recent-entries list; refresh it (the model's
-            // initial reload races the engine's open).
-            if (!quickModel.searchMode) quickModel.reload();
         }
     }
 

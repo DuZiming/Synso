@@ -36,10 +36,15 @@ Rectangle {
 
     property var railCounts: [0, 0, 0, 0, 0]
 
-    Timer { interval: 100; running: true; repeat: false; onTriggered: refreshCounts() }
+    Timer { interval: 1500; running: true; repeat: false; onTriggered: refreshCounts() }
     Timer { interval: 30000; running: true; repeat: true; onTriggered: refreshCounts() }
+    // 反馈轮6#2:五联分类计数(全部/图片/视频/音频/文档)各归各位。
     function refreshCounts() {
-        railCounts = [fileModel.totalCount, 0, 0, 0, 0];
+        if (!bridge) return;
+        var counts = bridge.railCountsList();
+        var out = [];
+        for (var i = 0; i < 5; i++) out.push(counts[i] || 0);
+        railCounts = out;
     }
 
     // (hover auto-expand removed — 反馈轮5#1: button-only)
@@ -230,8 +235,7 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                         Text {
-                            text: index === 0 ? (fileModel.totalCount || "…")
-                                             : (root.railCounts[index] || "…")
+                            text: root.railCounts[index] || "…"
                             font.pixelSize: 10; color: "#8b95a0"
                             anchors.verticalCenter: parent.verticalCenter
                         }
