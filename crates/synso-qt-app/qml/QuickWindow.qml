@@ -253,35 +253,74 @@ Window {
 
                 delegate: Rectangle {
                     width: resultList.width
-                    height: 44
+                    height: 48
                     color: index === quickWin.selectedIndex
                            ? "#e8f5f0"
                            : (rowMa.containsMouse ? "#f4f6f8" : "transparent")
 
+                    // 反馈轮8#1:Everything 式两行——上行"类型图标+文件名"
+                    //(大字),下行"完整路径 … 大小/时间"(小字同款)。
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 14
                         anchors.rightMargin: 14
+                        anchors.topMargin: 6
+                        anchors.bottomMargin: 6
                         spacing: 10
 
-                        Text {
-                            text: name || ""
-                            font.pixelSize: 13
-                            elide: Text.ElideRight
+                        // 文件类型图标(按扩展名分类的线型 SVG)
+                        Image {
+                            Layout.preferredWidth: 18
+                            Layout.preferredHeight: 18
+                            Layout.alignment: Qt.AlignTop
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            source: "data:image/svg+xml;utf8," +
+                                    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' " +
+                                    "stroke='" + encodeURIComponent(quickWin.typeColor(name)) + "' stroke-width='1.7' " +
+                                    "stroke-linecap='round' stroke-linejoin='round'><path d='" +
+                                    quickWin.typeIcon(name) + "'/></svg>"
+                        }
+
+                        ColumnLayout {
                             Layout.fillWidth: true
-                        }
-                        Text {
-                            text: path || ""
-                            font.pixelSize: 9; color: "#8b95a0"
-                            elide: Text.ElideMiddle
-                            Layout.maximumWidth: 260
-                        }
-                        Text {
-                            text: mtimeText || ""
-                            font.pixelSize: 9; color: "#8b95a0"
-                            font.features: ({ "tnum": 1 })
-                            horizontalAlignment: Text.AlignRight
-                            Layout.preferredWidth: 80
+                            spacing: 2
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Text {
+                                    text: name || ""
+                                    font.pixelSize: 13
+                                    color: "#2b323c"
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: sizeText || ""
+                                    font.pixelSize: 10; color: "#8b95a0"
+                                    font.features: ({ "tnum": 1 })
+                                    horizontalAlignment: Text.AlignRight
+                                    Layout.preferredWidth: 66
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Text {
+                                    text: path || ""
+                                    font.pixelSize: 10; color: "#8b95a0"
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: mtimeText || ""
+                                    font.pixelSize: 10; color: "#8b95a0"
+                                    font.features: ({ "tnum": 1 })
+                                    horizontalAlignment: Text.AlignRight
+                                    Layout.preferredWidth: 96
+                                }
+                            }
                         }
                     }
 
@@ -439,5 +478,62 @@ Window {
         if (s < 1048576) return (s/1024).toFixed(1) + " KB";
         if (s < 1073741824) return (s/1048576).toFixed(1) + " MB";
         return (s/1073741824).toFixed(1) + " GB";
+    }
+
+    // ── 反馈轮8#1:文件类型图标(扩展名 → 线型 SVG + 类别色) ──
+    function typeKind(fileName) {
+        var ext = String(fileName || "").split(".").pop().toLowerCase();
+        switch (ext) {
+        case "jpg": case "jpeg": case "png": case "gif": case "webp":
+        case "bmp": case "svg": case "ico": case "heic": case "avif":
+            return "image";
+        case "mp4": case "mkv": case "avi": case "mov": case "webm":
+        case "wmv": case "flv": case "m4v": case "ts":
+            return "video";
+        case "mp3": case "wav": case "flac": case "ogg": case "m4a":
+        case "aac": case "wma": case "opus":
+            return "audio";
+        case "pdf": case "doc": case "docx": case "xls": case "xlsx":
+        case "ppt": case "pptx": case "txt": case "md": case "csv":
+        case "rtf": case "odt":
+            return "doc";
+        case "zip": case "rar": case "7z": case "tar": case "gz":
+        case "bz2": case "xz": case "iso":
+            return "archive";
+        case "exe": case "msi": case "bat": case "cmd": case "appx":
+            return "exe";
+        case "rs": case "py": case "js": case "ts": case "cpp": case "cc":
+        case "c": case "h": case "hpp": case "java": case "go": case "rb":
+        case "php": case "sh": case "ps1": case "json": case "xml":
+        case "yml": case "yaml": case "toml": case "qml": case "css":
+        case "html": case "sql":
+            return "code";
+        default:
+            return "other";
+        }
+    }
+    function typeIcon(fileName) {
+        switch (typeKind(fileName)) {
+        case "image":   return "M4 5h16v14H4z M5 17l5-5 3 3 3-3 4 4 M9 9.5a1 1 0 1 0 0-0.01";
+        case "video":   return "M5 5l14 7-14 7z";
+        case "audio":   return "M9 17V5l9-2v12 M6 19a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z";
+        case "doc":     return "M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6";
+        case "archive": return "M4 7h16v13H4z M4 7l2-3h12l2 3 M12 11v5 M10 13h4";
+        case "exe":     return "M4 5h16v14H4z M4 9h16 M8 7v-2 M16 7v-2 M7 13h2v2H7z M13 13h2v2h-2z";
+        case "code":    return "M8 6l-5 6 5 6 M16 6l5 6-5 6 M13 5l-2 14";
+        default:        return "M6 3h8l4 4v14H6z M14 3v4h4";
+        }
+    }
+    function typeColor(fileName) {
+        switch (typeKind(fileName)) {
+        case "image":   return "#2e8a76";
+        case "video":   return "#4a7fb5";
+        case "audio":   return "#9a6bb0";
+        case "doc":     return "#c9825f";
+        case "archive": return "#8a8f98";
+        case "exe":     return "#4a5560";
+        case "code":    return "#5f8a4a";
+        default:        return "#b0b8c0";
+        }
     }
 }

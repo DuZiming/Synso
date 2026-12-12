@@ -38,10 +38,22 @@ Rectangle {
 
     Timer { interval: 1500; running: true; repeat: false; onTriggered: refreshCounts() }
     Timer { interval: 30000; running: true; repeat: true; onTriggered: refreshCounts() }
-    // 反馈轮6#2:五联分类计数(全部/图片/视频/音频/文档)各归各位。
+    // 反馈轮8#2:搜索重载(带 200ms 防抖)后角标跟着换成"搜到的各类型数"
+    Connections {
+        target: fileModel
+        function onTotalCountChanged() { refreshCounts() }
+    }
+    // 反馈轮6#2:五联分类计数(全部/图片/视频/音频/文档)各归各位;
+    // 反馈轮8#2:搜索态换成匹配集的分类计数,清空后自动回落全库。
     function refreshCounts() {
         if (!bridge) return;
-        var counts = bridge.railCountsList();
+        var counts;
+        var q = (fileModel.searchMode && fileModel.query) ? fileModel.query : "";
+        if (q.trim() !== "") {
+            counts = bridge.searchCountsList(q);
+        } else {
+            counts = bridge.railCountsList();
+        }
         var out = [];
         for (var i = 0; i < 5; i++) out.push(counts[i] || 0);
         railCounts = out;
