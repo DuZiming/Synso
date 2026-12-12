@@ -11,6 +11,12 @@ ApplicationWindow {
         ? startPage : "library"  // "library" | "smart" | "capacity" | "dedup" | "settings"
     title: "Synso — " + (fileModel.totalCount || 0) + " files"
 
+    // 反馈轮3#6:关窗 = 退到后台(托盘);退出只走托盘右键菜单。
+    onClosing: function(close) {
+        close.accepted = false;
+        root.hide();
+    }
+
     // Pages are created eagerly (StackLayout) BEFORE the engine opens
     // (main.cpp defers open 100ms), so pages that fetch engine data
     // refresh here on activation.
@@ -89,7 +95,9 @@ ApplicationWindow {
 
                     DetailPanel {
                         id: detail
-                        Layout.preferredWidth: 220
+                        // 反馈轮3#3:详情栏只在列表选中了文件时出现。
+                        visible: canvas.currentRow >= 0
+                        Layout.preferredWidth: canvas.currentRow >= 0 ? 220 : 0
                         Layout.fillHeight: true
                         selectedRow: canvas.currentRow
                     }
