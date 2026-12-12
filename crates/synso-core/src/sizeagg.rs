@@ -222,7 +222,7 @@ fn resolve_root(hot: &HotIndex, root: &str) -> Option<RootTarget> {
 /// Expansion stops at [`MAX_TREE_NODES`] created nodes: deeper/remaining
 /// siblings at the exhaustion point merge into "(other)" so every layer
 /// stays a complete partition of its parent (no bytes silently lost).
-pub fn build_tree(hot: &HotIndex, root: &str, depth: u8, max_children: u8) -> Option<SizeNode> {
+pub fn build_tree(hot: &HotIndex, root: &str, depth: u8, max_children: u32) -> Option<SizeNode> {
     let mut remaining = MAX_TREE_NODES;
     build_tree_with_budget(hot, root, depth, max_children, true, &mut remaining)
 }
@@ -236,7 +236,7 @@ pub fn build_tree_dirs(
     hot: &HotIndex,
     root: &str,
     depth: u8,
-    max_children: u8,
+    max_children: u32,
 ) -> Option<SizeNode> {
     let mut remaining = MAX_TREE_NODES;
     build_tree_with_budget(hot, root, depth, max_children, false, &mut remaining)
@@ -252,7 +252,7 @@ fn build_tree_with_budget(
     hot: &HotIndex,
     root: &str,
     depth: u8,
-    max_children: u8,
+    max_children: u32,
     include_files: bool,
     remaining: &mut usize,
 ) -> Option<SizeNode> {
@@ -324,7 +324,7 @@ fn dir_node(
     name: String,
     path: String,
     levels: u8,
-    max_children: u8,
+    max_children: u32,
     include_files: bool,
     remaining: &mut usize,
 ) -> SizeNode {
@@ -380,7 +380,7 @@ fn child_nodes(
     dir: Option<FileId>,
     parent_path: &str,
     levels: u8,
-    max_children: u8,
+    max_children: u32,
     include_files: bool,
     remaining: &mut usize,
 ) -> Vec<SizeNode> {
@@ -482,7 +482,7 @@ fn child_node(
     entry: &ChildEntry,
     parent_path: &str,
     levels: u8,
-    max_children: u8,
+    max_children: u32,
     include_files: bool,
     remaining: &mut usize,
 ) -> SizeNode {

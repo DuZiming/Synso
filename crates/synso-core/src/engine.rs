@@ -1319,7 +1319,7 @@ impl Engine {
     /// post-order aggregation walk over the hot index under its read
     /// lock, deliberately NOT cached (invalidation would cost more than
     /// the walk; Task 20 measures).
-    pub fn size_tree(&self, root: &str, depth: u8, max_children: u8) -> Option<SizeNode> {
+    pub fn size_tree(&self, root: &str, depth: u8, max_children: u32) -> Option<SizeNode> {
         let hot = read_unpoisoned(&self.hot);
         sizeagg::build_tree(&hot, root, depth, max_children)
     }
@@ -1327,7 +1327,7 @@ impl Engine {
     /// Dir-only `size_tree` for the flame chart: file leaves are never
     /// materialized (their bytes still shape every dir's aggregate, which
     /// is the taper the chart draws).
-    pub fn size_tree_dirs(&self, root: &str, depth: u8, max_children: u8) -> Option<SizeNode> {
+    pub fn size_tree_dirs(&self, root: &str, depth: u8, max_children: u32) -> Option<SizeNode> {
         let hot = read_unpoisoned(&self.hot);
         sizeagg::build_tree_dirs(&hot, root, depth, max_children)
     }

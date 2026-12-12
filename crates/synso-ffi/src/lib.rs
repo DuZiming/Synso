@@ -411,7 +411,7 @@ pub extern "C" fn synso_capacity_tree(
         Err(_) => return std::ptr::null_mut(),
     };
 
-    match handle.engine.size_tree(&root, depth as u8, 12) {
+    match handle.engine.size_tree(&root, depth as u8, 2000) {
         Some(node) => {
             let json = size_node_to_json(&node);
             match CString::new(json) {

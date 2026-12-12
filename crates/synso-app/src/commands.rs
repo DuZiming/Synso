@@ -422,7 +422,7 @@ pub async fn size_tree(
     state: State<'_, AppState>,
     root: String,
     depth: u8,
-    max_children: u8,
+    max_children: u32,
     include_files: bool,
 ) -> Result<Option<SizeNode>, String> {
     Ok(if include_files {
