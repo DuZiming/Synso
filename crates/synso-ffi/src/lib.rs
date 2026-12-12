@@ -156,7 +156,14 @@ pub extern "C" fn synso_browse(
     let mut c_items: Vec<SynsoFileItem> = items
         .into_iter()
         .map(|it| {
-            let dir = it.path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+            // 反馈轮9#1:引擎路径用 MAIN_SEPARATOR(Windows 为 '\'),
+            // 只按 '/' 切在 Windows 上永远切不中 → dir_path 空、前端
+            // 只剩文件名。两种分隔符都认。
+            let dir = it
+                .path
+                .rsplit_once(|c| c == '/' || c == '\\')
+                .map(|(d, _)| d.to_string())
+                .unwrap_or_default();
             SynsoFileItem {
                 id: it.id,
                 name: CString::new(it.name).unwrap_or_default().into_raw(),
@@ -270,7 +277,12 @@ pub extern "C" fn synso_search(
         .hits
         .into_iter()
         .map(|h| {
-            let dir = h.path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+            // 同上(反馈轮9#1):两种分隔符都认,Windows 反斜杠不落空。
+            let dir = h
+                .path
+                .rsplit_once(|c| c == '/' || c == '\\')
+                .map(|(d, _)| d.to_string())
+                .unwrap_or_default();
             SynsoFileItem {
                 id: h.id,
                 name: CString::new(h.name).unwrap_or_default().into_raw(),

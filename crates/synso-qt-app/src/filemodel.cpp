@@ -1,4 +1,4 @@
-#include "filemodel.h"
+﻿#include "filemodel.h"
 #include "engine_bridge.h"
 #include <QDateTime>
 #include <QTimer>
@@ -163,7 +163,7 @@ QVariant FileModel::data(const QModelIndex& index, int role) const {
     case NameRole:
         return cr.name;
     case PathRole:
-        return cr.dirPath + "/" + cr.name;
+        return cr.dirPath + "\\" + cr.name;
     case SizeTextRole: {
         double s = static_cast<double>(cr.size);
         if (s < 1024) return QString("%1 B").arg(cr.size);
@@ -189,7 +189,7 @@ QVariant FileModel::detailData(int row, const QString& role) {
     const CachedRow& cr = m_cache[ci];
 
     if (role == "name") return cr.name;
-    if (role == "path") return cr.dirPath + "/" + cr.name;
+    if (role == "path") return cr.dirPath + "\\" + cr.name;
     if (role == "fileId") return cr.id;
     if (role == "sizeText") {
         double s = static_cast<double>(cr.size);
