@@ -282,9 +282,8 @@ Rectangle {
 
                 Text { text: "容量地图"; font.pixelSize: 13; font.bold: true }
 
-                ComboBox {
+                AppComboBox {
                     id: volumeBox
-                    font.pixelSize: 10
                     Layout.preferredWidth: 170
                     textRole: "label"
                     // model is a plain JS array — index it, don't .get().
@@ -633,6 +632,9 @@ Rectangle {
 
                     onDoubleClicked: function(mouse) {
                         // Drill: re-root the tree at the clicked segment.
+                        // 反馈轮11#2:下钻是同步 100k 节点树拉取——直接
+                        // loadTree 会把点击冻在原地"没反应"。走 scheduleLoad:
+                        // 先亮加载圈,数据到后自动以该目录为根展开。
                         var chain = root.hitChain(mouse.x, mouse.y);
                         if (!chain || chain.length === 0) return;
                         // 硬盘节点不是路径,不下钻(反馈轮6#5)。
@@ -640,7 +642,7 @@ Rectangle {
                         for (var i = 0; i < chain.length; i++) node = node.children[chain[i]];
                         if (node.isDisk) return;
                         var path = chainPath(chain);
-                        if (path !== "") loadTree(path);
+                        if (path !== "") scheduleLoad(path);
                     }
                 }
             }

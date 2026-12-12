@@ -49,27 +49,18 @@ Rectangle {
 
             Item { Layout.fillWidth: true }
 
-            // 反馈轮9#5:分组搜索框(匹配组名或哈希前缀)
-            TextField {
+            // 反馈轮9#5:分组搜索框(匹配组名或哈希前缀;反馈轮11#1:B2 主题)
+            AppTextField {
                 id: groupSearch
                 Layout.preferredWidth: 180
                 placeholderText: "搜索分组…"
-                font.pixelSize: 11
-                color: "#2b323c"
-                background: Rectangle {
-                    radius: 12
-                    color: "#ffffff"
-                    border.color: groupSearch.activeFocus ? "#2e8a76" : "#dfe2ea"
-                    border.width: 1
-                }
                 onTextChanged: root.groupFilter = text
             }
 
-            ComboBox {
+            AppComboBox {
                 id: typeFilter
                 model: ["内容相同", "同名同后缀", "同名异格式"]
                 currentIndex: 0
-                font.pixelSize: 11
                 onCurrentIndexChanged: dedupModel.dedupType = currentIndex
             }
         }
@@ -228,7 +219,8 @@ Rectangle {
                                 anchors.leftMargin: 8
                                 spacing: 8
 
-                                CheckBox {
+                                // 反馈轮11#1:B2 主题复选框
+                                AppCheckBox {
                                     checked: dedupModel.isMemberChecked(modelData.id)
                                     onClicked: dedupModel.setMemberChecked(
                                         memberList.groupRow, index, checked)
@@ -270,6 +262,9 @@ Rectangle {
                                 id: memberMa
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                // 反馈轮11#1:只做悬停高亮——收下按键会把
+                                // 行内复选框的点击全部吞掉(勾不上的根因)。
+                                acceptedButtons: Qt.NoButton
                             }
                         }
                     }
@@ -354,9 +349,8 @@ Rectangle {
                     Layout.fillWidth: true
                 }
                 Item { Layout.fillWidth: !deleteResult.visible }
-                Button {
+                AppButton {
                     text: "删除到回收站"
-                    font.pixelSize: 10
                     enabled: dedupModel.checkedCount > 0
                     onClicked: confirmDialog.open()
                 }

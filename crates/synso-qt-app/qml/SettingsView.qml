@@ -1,4 +1,4 @@
-import QtQuick
+﻿import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -143,7 +143,7 @@ Rectangle {
                 text: ""
                 font.pixelSize: 10
             }
-            Button { text: "保存设置"; onClicked: root.saveSettings() }
+            AppButton { text: "保存设置"; onClicked: root.saveSettings() }
         }
 
         Rectangle { Layout.fillWidth: true; height: 1; color: "#e8e8e8" }
@@ -154,14 +154,14 @@ Rectangle {
             spacing: 10
             Text { text: "全盘扫描"; font.pixelSize: 13 }
             Item { Layout.fillWidth: true }
-            Button { text: "开始扫描"; onClicked: bridge.scanStart() }
+            AppButton { text: "开始扫描"; onClicked: bridge.scanStart() }
         }
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
             Text { text: "查重分析"; font.pixelSize: 13 }
             Item { Layout.fillWidth: true }
-            Button { text: "开始查重"; onClicked: bridge.dedupStart() }
+            AppButton { text: "开始查重"; onClicked: bridge.dedupStart() }
         }
 
         Rectangle { Layout.fillWidth: true; height: 1; color: "#e8e8e8" }
@@ -172,7 +172,7 @@ Rectangle {
             spacing: 10
             Text { text: "语言"; font.pixelSize: 13 }
             Item { Layout.fillWidth: true }
-            ComboBox {
+            AppComboBox {
                 id: langBox
                 model: ["跟随系统", "中文", "English"]
                 font.pixelSize: 11
@@ -185,7 +185,7 @@ Rectangle {
             spacing: 10
             Text { text: "查重档位"; font.pixelSize: 13 }
             Item { Layout.fillWidth: true }
-            ComboBox {
+            AppComboBox {
                 id: gearBox
                 model: ["轻柔(1 线程,低优先级)", "标准(2 线程)", "极速(4 线程)"]
                 font.pixelSize: 11
@@ -214,7 +214,7 @@ Rectangle {
                     anchors.fill: parent
                     anchors.leftMargin: 8
                     spacing: 8
-                    CheckBox {
+                    AppCheckBox {
                         checked: model.checked
                         onCheckedChanged: volumeChecks.setProperty(index, "checked", checked)
                     }
@@ -233,14 +233,14 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            TextField {
+            AppTextField {
                 id: exclInput
                 Layout.fillWidth: true
                 placeholderText: "输入规则后添加…"
                 font.pixelSize: 11
                 onAccepted: root.addRule()
             }
-            Button {
+            AppButton {
                 text: "添加"
                 onClicked: root.addRule()
             }

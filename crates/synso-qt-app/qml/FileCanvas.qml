@@ -66,18 +66,10 @@ Rectangle {
 
             Item { Layout.fillWidth: true }
 
-            TextField {
+            AppTextField {
                 id: searchBox
                 Layout.preferredWidth: 200
                 placeholderText: "搜索文件名…"
-                font.pixelSize: 12
-                color: "#2b323c"
-                background: Rectangle {
-                    radius: 13
-                    color: "#f4f5f8"
-                    border.color: searchBox.activeFocus ? "#2e8a76" : "#dfe2ea"
-                    border.width: 1
-                }
                 onTextChanged: {
                     // Debounce handled in FileModel.setQuery
                     fileModel.query = text
