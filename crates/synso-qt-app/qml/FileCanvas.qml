@@ -151,6 +151,7 @@ Rectangle {
             clip: true
             cacheBuffer: 600
             model: fileModel
+            currentIndex: -1  // 反馈轮3#3:默认不选,详情栏不出现
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 

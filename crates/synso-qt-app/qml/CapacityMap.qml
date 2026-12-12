@@ -329,15 +329,15 @@ Rectangle {
                     var selColors = ["#2e8a76", "#3a9783", "#4aa890", "#5cb89d",
                                      "#6fc5aa", "#82d0b7", "#95d9c4", "#a8e1d0"];
 
-                    // Selected ⟺ selKey is a prefix of the segment key
-                    // ("" prefixes everything → root ring always celadon,
-                    // matching the original recursive highlight).
+                    // 反馈轮3#4:高亮 = 根 → 点中段的祖先路径(含自身),
+                    // 不再点亮点中段的全部后代。selKey 是点中段的 key;
+                    // 一个段亮 ⟺ 它是 selKey 的边界前缀(或就是根环)。
                     var selKey = selectedChain.length ? selectedChain.join("/") : "";
 
                     for (var i = 0; i < root.flatSegs.length; i++) {
                         var s = root.flatSegs[i];
-                        var sel = s.depth === 0 || s.key === selKey
-                                  || s.key.indexOf(selKey + "/") === 0;
+                        var sel = s.key === "" || s.key === selKey
+                                  || selKey.indexOf(s.key + "/") === 0;
                         var r0 = ringW * s.depth + base;
                         var r1 = r0 + ringW - 2;
                         ctx.beginPath();
