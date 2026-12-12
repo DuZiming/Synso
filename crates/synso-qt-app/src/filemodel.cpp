@@ -165,11 +165,14 @@ QVariant FileModel::data(const QModelIndex& index, int role) const {
     case PathRole:
         return cr.dirPath + "\\" + cr.name;
     case SizeTextRole: {
+        // 反馈轮15#4:MB 区间误用 GB 除数(1073741824),1MB~1GB 全显示
+        // "0.0 MB"。补 TB 档。
         double s = static_cast<double>(cr.size);
         if (s < 1024) return QString("%1 B").arg(cr.size);
         if (s < 1048576) return QString::asprintf("%.1f KB", s / 1024);
-        if (s < 1073741824) return QString::asprintf("%.1f MB", s / 1073741824);
-        return QString::asprintf("%.1f GB", s / 1073741824);
+        if (s < 1073741824) return QString::asprintf("%.1f MB", s / 1048576);
+        if (s < 1099511627776.0) return QString::asprintf("%.1f GB", s / 1073741824);
+        return QString::asprintf("%.1f TB", s / 1099511627776.0);
     }
     case MtimeTextRole: {
         if (cr.mtime <= 0) return "—";
@@ -192,11 +195,13 @@ QVariant FileModel::detailData(int row, const QString& role) {
     if (role == "path") return cr.dirPath + "\\" + cr.name;
     if (role == "fileId") return cr.id;
     if (role == "sizeText") {
+        // 反馈轮15#4:同 SizeTextRole,MB 除数修正。
         double s = static_cast<double>(cr.size);
         if (s < 1024) return QString("%1 B").arg(cr.size);
         if (s < 1048576) return QString::asprintf("%.1f KB", s / 1024);
-        if (s < 1073741824) return QString::asprintf("%.1f MB", s / 1073741824);
-        return QString::asprintf("%.1f GB", s / 1073741824);
+        if (s < 1073741824) return QString::asprintf("%.1f MB", s / 1048576);
+        if (s < 1099511627776.0) return QString::asprintf("%.1f GB", s / 1073741824);
+        return QString::asprintf("%.1f TB", s / 1099511627776.0);
     }
     if (role == "mtimeText") {
         if (cr.mtime <= 0) return "—";

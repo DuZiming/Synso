@@ -94,7 +94,9 @@ ComboBox {
 
     popup: Popup {
         y: control.height + 4
-        width: Math.max(control.width, control.longestItemWidth + 64, 200)
+        // 反馈轮15#7:弹层宽 = 按钮宽(闭合按钮已按最长项撑开,两边
+        // 严格同宽才协调;不再各自为政)。
+        width: control.width
         padding: 6
         implicitHeight: Math.min(contentItem.implicitHeight + 12, 320)
 

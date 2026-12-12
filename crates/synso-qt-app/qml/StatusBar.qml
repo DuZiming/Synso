@@ -14,6 +14,9 @@ Rectangle {
     border.color: "#e0e0e0"
     border.width: 1
 
+    // 反馈轮15#9:卷列表异步加载中(弹层占位文案)
+    property bool volLoading: false
+
     function fmtBytes(b) {
         var s = b || 0;
         if (s < 1048576) return (s/1024).toFixed(1) + " KB";
@@ -30,11 +33,15 @@ Rectangle {
     }
 
     // ── Detail popup (per-volume + hash coverage) ──
+    // 反馈轮15#9:两处修——① 卷列表改异步(volumeListAsync):同步查卷
+    // 遇掉线网络卷能卡住 GUI 数秒,点开就"无响应";② 内容列改顶部锚定
+    // +显式上下边距,不再整体贴着卡片底边。
     Popup {
         id: detailPopup
-        y: -detailPopup.height - 8
+        y: -detailPopup.height - 10
         width: Math.min(420, root.width - 16)
-        height: popupCol.implicitHeight + 24
+        height: popupCol.implicitHeight + 28
+        padding: 0
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         modal: false
 
@@ -47,23 +54,41 @@ Rectangle {
         onAboutToShow: {
             bridge.refreshStats();
             volumeModel.clear();
-            try {
-                var vols = JSON.parse(bridge.volumeListJson());
-                for (var i = 0; i < vols.length; i++) {
-                    volumeModel.append(vols[i]);
-                }
-            } catch (e) {
+            root.volLoading = true;
+            bridge.volumeListAsync();
+        }
+        onClosed: root.volLoading = false
+
+        Connections {
+            target: bridge
+            function onVolumeListReady(json) {
+                if (!detailPopup.visible) return;
                 volumeModel.clear();
+                try {
+                    var vols = JSON.parse(json);
+                    for (var i = 0; i < vols.length; i++) {
+                        volumeModel.append(vols[i]);
+                    }
+                } catch (e) {
+                    volumeModel.clear();
+                }
+                root.volLoading = false;
             }
         }
 
         ColumnLayout {
             id: popupCol
-            anchors.fill: parent
-            anchors.margins: 12
+            anchors { top: parent.top; left: parent.left; right: parent.right }
+            anchors.margins: 14
             spacing: 6
 
             Text { text: "各盘明细"; font.pixelSize: 12; font.bold: true }
+
+            Text {
+                visible: root.volLoading
+                text: "卷信息加载中…"
+                font.pixelSize: 10; color: "#8b95a0"
+            }
 
             Repeater {
                 id: volumeRepeater

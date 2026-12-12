@@ -12,6 +12,7 @@
 #include <QUrl>
 #include <QQuickWindow>
 #include <QDebug>
+#include <QtConcurrent/QtConcurrent>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -63,23 +64,31 @@ void EngineBridge::audioPlay(const QString& path) {
         wchar_t err[128] = {0};
         mciGetErrorStringW(mciSendStringW(reinterpret_cast<const wchar_t*>(cmd.utf16()), nullptr, 0, nullptr), err, 128);
         qWarning() << "MCI open failed:" << path << "err:" << QString::fromWCharArray(err);
+        // 反馈轮15#5:m4a/ogg 等系统 MCI 不吃的格式,打开即失败——上报
+        // QML 把"当前播放"状态清掉,按钮不再假绿;绝不能静默落回
+        // 上一首能播的(m_audioPath 不动)。
+        emit audioPlayFailed(path);
         return;
     }
     m_audioPath = path;
     if (!mciSend(L"play synsoaudio")) {
         qWarning() << "MCI play failed:" << path;
+        emit audioPlayFailed(path);
     }
 }
 
 void EngineBridge::audioPause()   { mciSend(L"pause synsoaudio"); }
 // 反馈轮14#3:播完(stopped)或设备不在时,resume 是空操作——补拉
 // m_audioPath 重新 open+play,听完再点一次按钮能从头再播。
-void EngineBridge::audioResume() {
+// 反馈轮15#5:返回是否真的 resume 了(false = 没有暂停中的流,由
+// QML 决定重播哪一首——不能在这里猜 m_audioPath,那会在点开一个
+// 播不了的格式后"播了上一首能播的")。
+bool EngineBridge::audioResume() {
     if (mciStatus().compare(QStringLiteral("paused"), Qt::CaseInsensitive) == 0) {
         mciSend(L"resume synsoaudio");
-    } else if (!m_audioPath.isEmpty()) {
-        audioPlay(m_audioPath);
+        return true;
     }
+    return false;
 }
 void EngineBridge::audioStop()    { mciSend(L"close synsoaudio"); m_audioPath.clear(); }
 
@@ -201,6 +210,22 @@ QString EngineBridge::volumeListJson() {
     QString result = QString::fromUtf8(json);
     synso_free_string(json);
     return result;
+}
+
+// 反馈轮15#9:卷枚举/容量查询走 Win32(GetDiskFreeSpaceEx 等),遇到
+// 掉线的网络卷会阻塞数秒——同步调用的瞬间整个 GUI 无响应。异步化:
+// 工作线程取数,结果经 volumeListReady 信号回 GUI 线程。
+void EngineBridge::volumeListAsync() {
+    if (!m_handle) { emit volumeListReady(QStringLiteral("[]")); return; }
+    auto* h = m_handle;
+    (void)QtConcurrent::run([this, h]() {
+        char* json = synso_volume_list(h);
+        QString result = json ? QString::fromUtf8(json) : QStringLiteral("[]");
+        if (json) synso_free_string(json);
+        QMetaObject::invokeMethod(this, [this, result]() {
+            emit this->volumeListReady(result);
+        }, Qt::QueuedConnection);
+    });
 }
 
 QString EngineBridge::settingsGetJson() {

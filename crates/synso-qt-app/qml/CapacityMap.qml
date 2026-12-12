@@ -177,12 +177,19 @@ Rectangle {
     // 反馈轮6#5:根从 depth -1 起走 —— 根自身不再画整圈(那个"第一环
     // 点不亮"的匿名环),第一环直接是根的孩子(总览=硬盘/单盘=顶层目录)。
     property var flatSegs: []
+    // 反馈轮15#6:环数动态(至少 8)——外环补拉并入的子树会多出一层,
+    // 第 9 环也要画出来,点到它才有"点亮"反馈。
+    property int segRings: 8
     function rebuildSegments() {
-        if (!treeData) { flatSegs = []; return; }
+        if (!treeData) { flatSegs = []; segRings = 8; return; }
         var segs = [];
+        var md = 8;
         (function walk(node, depth, a0, a1, key) {
-            if (depth >= 8) return;
-            if (depth >= 0) segs.push({ depth: depth, a0: a0, a1: a1, key: key });
+            if (depth >= 9) return;
+            if (depth >= 0) {
+                segs.push({ depth: depth, a0: a0, a1: a1, key: key });
+                if (depth + 1 > md) md = depth + 1;
+            }
             if (!node.children || node.children.length === 0) return;
             var total = 0;
             for (var i = 0; i < node.children.length; i++) total += node.children[i].bytes;
@@ -196,6 +203,7 @@ Rectangle {
             }
         })(treeData, -1, 0, Math.PI * 2, "");
         flatSegs = segs;
+        segRings = md;
     }
 
     // Ring geometry shared by paint and hit tests (mirror exactly).
@@ -203,7 +211,7 @@ Rectangle {
     function geom() {
         var maxR = (Math.min(canvas.width, canvas.height) / 2 - 16) * scaleFactor;
         return { cx: canvas.width / 2 + panX, cy: canvas.height / 2 + panY,
-                 maxR: maxR, ringW: maxR / 8, base: 14 * scaleFactor };
+                 maxR: maxR, ringW: maxR / segRings, base: 14 * scaleFactor };
     }
 
     Component.onCompleted: {
@@ -295,6 +303,9 @@ Rectangle {
     onSelectedChainChanged: {
         drillPending = true;
         drillTimer.restart();
+        // 反馈轮15#6:选中链一变就重画(左卡/右卡/地图点击之外的所有
+        // 路径也兜住),点亮不再依赖各调用点记得 requestPaint。
+        canvas.requestPaint();
     }
     function fetchDrillChildren() {
         drillPending = false;
@@ -312,6 +323,10 @@ Rectangle {
                 t.children.sort(function(a, b) { return b.bytes - a.bytes; });
                 node.children = t.children;
                 treeVersion++;             // 右卡 model 重估
+                // 反馈轮15#6:并入的子树要成为地图上的第 9 环——重算段
+                // 表并重画,右卡点进去地图才有对应块可点亮。
+                rebuildSegments();
+                canvas.requestPaint();
             }
         } catch (e) {}
     }
@@ -619,7 +634,7 @@ Rectangle {
                     // full circle.
                     if (rootVolume && rootVolume.used_bytes > 0 &&
                         rootVolume.unindexed_bytes > 0 && selectedChain.length === 0) {
-                        var gr0 = ringW * 8 + base + 2;
+                        var gr0 = ringW * root.segRings + base + 2;
                         var gr1 = gr0 + ringW * 0.55;
                         var gspan = Math.min(1, rootVolume.unindexed_bytes / rootVolume.used_bytes) * Math.PI * 2;
                         ctx.beginPath();
@@ -682,7 +697,7 @@ Rectangle {
 
                         // Gray unindexed ring hit → toggle the hint.
                         if (rootVolume && rootVolume.unindexed_bytes > 0 && selectedChain.length === 0) {
-                            var gr0 = g.ringW * 8 + g.base + 2;
+                            var gr0 = g.ringW * root.segRings + g.base + 2;
                             var gr1 = gr0 + g.ringW * 0.55;
                             if (r >= gr0 && r <= gr1) {
                                 root.showUnindexedHint = !root.showUnindexedHint;

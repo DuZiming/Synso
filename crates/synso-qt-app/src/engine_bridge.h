@@ -71,6 +71,9 @@ public:
     // Fixed volumes + index coverage (JSON array; Task 1's
     // synso_volume_list). Owned QString copy — the C string is freed.
     Q_INVOKABLE QString volumeListJson();
+    // 反馈轮15#9:异步版——同步查卷遇掉线网络卷会卡死 GUI 数秒;
+    // 结果经 volumeListReady 信号回 GUI 线程。
+    Q_INVOKABLE void volumeListAsync();
 
     // Settings round-trip (Task 1's synso_settings_get/set; the JSON is
     // the core Settings serde shape). set returns 0=ok 1=bad JSON
@@ -113,9 +116,13 @@ public:
 
     // 反馈轮13#5:系统 MCI(winmm)单流音频——本机 Qt 未装 multimedia
     // 模块,MCI 零新增依赖且走系统解码器。换曲=停旧播新。
+    // 反馈轮15#5:audioResume 返回是否真的恢复了暂停中的流(false=
+    // 没有暂停流,由 QML 决定重播哪首);打开/播放失败发
+    // audioPlayFailed(path),QML 清状态——m4a/ogg 这类 MCI 不支持的
+    // 格式不再"播了上一首能播的"。
     Q_INVOKABLE void audioPlay(const QString& path);
     Q_INVOKABLE void audioPause();
-    Q_INVOKABLE void audioResume();
+    Q_INVOKABLE bool audioResume();
     Q_INVOKABLE void audioStop();
     Q_INVOKABLE bool audioIsPlaying();
 
@@ -125,6 +132,10 @@ signals:
     void scanProgress(qint64 done, qint64 total);
     void dedupFinished(qint64 groups);
     void filesChanged();
+    /// MCI open/play 失败(格式不支持等)——QML 清"当前播放"状态。
+    void audioPlayFailed(const QString& path);
+    /// 异步卷列表(反馈轮15#9)就绪,payload 同 volumeListJson。
+    void volumeListReady(const QString& json);
     /// Double-Ctrl summon (event 6) — the quick window shows on it.
     void quickInvoke();
     /// 物理硬盘→分区映射就绪(异步 PowerShell 采集完成)。

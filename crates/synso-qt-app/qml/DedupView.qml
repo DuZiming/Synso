@@ -266,6 +266,23 @@ Rectangle {
                             color: memberMa.containsMouse ? "#e8eef3"
                                  : (index % 2 === 0 ? "#f5f7fa" : "transparent")
 
+                            // 反馈轮15#8:整行可点切换勾选。MouseArea 必须
+                            // 声明在 RowLayout 之前(后声明盖上面会吞掉行内
+                            // 复选框的点击——反馈轮11#1 的老坑),复选框是
+                            // 后声明的子树,自己收自己的点击,不与行切换
+                            // 叠加。
+                            MouseArea {
+                                id: memberMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    dedupModel.setMemberChecked(
+                                        memberList.groupRow, index,
+                                        !dedupModel.isMemberChecked(modelData.id))
+                                }
+                            }
+
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.leftMargin: 8
@@ -315,14 +332,6 @@ Rectangle {
                                     Layout.preferredWidth: 62
                                     horizontalAlignment: Text.AlignRight
                                 }
-                            }
-                            MouseArea {
-                                id: memberMa
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                // 反馈轮11#1:只做悬停高亮——收下按键会把
-                                // 行内复选框的点击全部吞掉(勾不上的根因)。
-                                acceptedButtons: Qt.NoButton
                             }
                         }
                     }

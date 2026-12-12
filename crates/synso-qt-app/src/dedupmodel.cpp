@@ -9,8 +9,10 @@ static QString fmtBytes(qint64 bytes) {
     double s = static_cast<double>(bytes);
     if (s < 1024) return QString("%1 B").arg(bytes);
     if (s < 1048576) return QString::asprintf("%.1f KB", s / 1024);
-    if (s < 1073741824) return QString::asprintf("%.1f MB", s / 1073741824);
-    return QString::asprintf("%.1f GB", s / 1073741824);
+    // 反馈轮15#4:MB 区间误用 GB 除数(同 filemodel 的 bug),补 TB 档。
+    if (s < 1073741824) return QString::asprintf("%.1f MB", s / 1048576);
+    if (s < 1099511627776.0) return QString::asprintf("%.1f GB", s / 1073741824);
+    return QString::asprintf("%.1f TB", s / 1099511627776.0);
 }
 
 DedupModel::DedupModel(QObject* parent) : QAbstractListModel(parent) {

@@ -58,10 +58,14 @@ Rectangle {
     function togglePlay(p) {
         if (!bridge || p === "") return;
         if (root.playingPath === p) {
-            // 同一行:播放↔暂停
-            if (root.playingState) bridge.audioPause();
-            else bridge.audioResume();
-            root.playingState = !root.playingState;
+            // 同一行:播放↔暂停(反馈轮15#5:resume 不到暂停流时重播本曲,
+            // 不再由 C++ 猜上一首)
+            if (root.playingState) {
+                bridge.audioPause();
+                root.playingState = false;
+            } else if (!bridge.audioResume()) {
+                bridge.audioPlay(p);
+            }
         } else {
             // 换曲:A 停,B 播(audioPlay 内部先 close 旧流)
             root.playingPath = p;
@@ -69,38 +73,56 @@ Rectangle {
             bridge.audioPlay(p);
         }
     }
+    // 反馈轮15#5:MCI 打不开的格式(m4a/ogg 等)——立刻清掉"当前播放"
+    // 状态,按钮不再假绿、也不会接着播上一首。
+    Connections {
+        target: bridge
+        function onAudioPlayFailed(path) {
+            if (path === root.playingPath) {
+                root.playingPath = "";
+                root.playingState = false;
+            }
+        }
+    }
 
-    // ── 瀑布流布局状态(根级;反馈轮13#1:列数自适应铺满宽度) ──
+    // ── 瀑布流布局状态(反馈轮15#1/#2/#3 重写) ──
+    // 卡片宽度固定 220(用户拍板:宽度固定、高度随图片比例自适应),
+    // 列数 = 按宽度取整,余量两侧平分(居中,不右侧独吞)。
+    // 存纵横比(aspect = 高/宽)不存像素高——旧存高在窗口宽度变化、
+    // 列宽摊算后全部过期,排布用的旧高和渲染的新高不一致 → 卡片重叠。
     readonly property bool imageMode: scopeIsImage()
+    readonly property real wfCardWidth: 220    // 固定卡片宽
     readonly property real wfGap: 12
-    // 反馈轮14#1:必须可写——wfRelayout 按窗口宽度摊算列宽;之前误标
-    // readonly,对 readonly 属性赋值会抛异常并中止整个 wfRelayout,
-    // wfPos 永远为空,所有卡片堆在 (0,0)(只见一张、顶部被裁、无滚动)。
-    property real wfEffColWidth: 220   // relayout 按实际宽度摊算
-    property var wfHeights: ({})      // row -> 已加载图高(未加载默认 260)
-    property var wfPos: ({})          // row -> {x, y}
+    readonly property real wfDefAspect: 1.25   // 未加载时的默认纵横比
+    property var wfAspects: ({})   // row -> 图片纵横比 h/w
+    property var wfPos: ({})       // row -> {x, y}
+    property real wfUsedWidth: 0   // 实际铺用宽(居中偏移用)
     property real wfTotalHeight: 0
     property int wfPosVersion: 0
 
+    function wfCardH(rowIdx) {
+        var a = wfAspects[rowIdx];
+        if (a === undefined) a = wfDefAspect;
+        // 反馈轮15#2/#3:细长图(色条/长截图,纵横比 1:50+)会把卡片撑到
+        // 几千像素高——列高爆炸,后续卡片被推到远超视口之外,看起来就是
+        // "空白/新内容不渲染/重叠"。夹在 [0.5, 2.2],超限图在卡内
+        // PreserveAspectFit 留白显示。
+        if (a < 0.5) a = 0.5;
+        if (a > 2.2) a = 2.2;
+        return (wfCardWidth - 4) * a + 4;
+    }
+
     function wfRelayout() {
-        // 先按"理想列宽 ~230"估列数,再把剩余宽度摊进每一列——右侧
-        // 不留大空(旧:固定 220 宽,余数全空在最右边)。
-        var cols = Math.max(2, Math.round(width / 242));
-        var cw = Math.floor((width - (cols + 1) * wfGap) / cols);
-        if (cw < 140) {  // 窗口太窄:退两列
-            cols = 2;
-            cw = Math.floor((width - 3 * wfGap) / 2);
-        }
-        wfEffColWidth = cw;
+        var cols = Math.max(1, Math.floor((width - wfGap) / (wfCardWidth + wfGap)));
+        wfUsedWidth = cols * (wfCardWidth + wfGap) - wfGap;
         var colH = [];
         for (var c = 0; c < cols; c++) colH.push(0);
         var n = fileModel.rowCount();
         for (var i = 0; i < n; i++) {
             var col = 0;
             for (var k = 1; k < cols; k++) if (colH[k] < colH[col]) col = k;
-            var h = wfHeights[i] || 260;
-            wfPos[i] = { x: wfGap + col * (cw + wfGap), y: colH[col] };
-            colH[col] += h + wfGap;
+            wfPos[i] = { x: wfGap + col * (wfCardWidth + wfGap), y: colH[col] };
+            colH[col] += wfCardH(i) + wfGap;
         }
         var maxH = 0;
         for (var m = 0; m < cols; m++) maxH = Math.max(maxH, colH[m]);
@@ -117,7 +139,7 @@ Rectangle {
         function onRowsInserted() { if (root.imageMode) root.wfRelayout() }
         function onTotalCountChanged() { if (root.imageMode) root.wfRelayout() }
         function onModelReset() {
-            root.wfHeights = {};
+            root.wfAspects = {};
             root.wfPos = {};
             if (root.imageMode) root.wfRelayout();
         }
@@ -490,7 +512,8 @@ Rectangle {
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             onContentYChanged: {
-                if (contentY + height > contentHeight - 320) {
+                // 反馈轮15#3:图片页预载边加大(图片解码贵,提前两屏拉行)
+                if (contentY + height > contentHeight - 600) {
                     fileModel.loadMore();
                 }
             }
@@ -499,6 +522,8 @@ Rectangle {
                 id: wfContent
                 width: waterfall.width
                 height: root.wfTotalHeight
+                // 固定卡宽下的余量两侧平分(反馈轮15#1)
+                x: Math.max(0, (waterfall.width - root.wfUsedWidth) / 2)
 
                 Repeater {
                     model: fileModel
@@ -514,22 +539,24 @@ Rectangle {
                         // 卡片滑到新位置,而不是瞬跳。
                         x: { root.wfPosVersion; var p = root.wfPos[index]; return p ? p.x : 0 }
                         y: { root.wfPosVersion; var p = root.wfPos[index]; return p ? p.y : 0 }
-                        width: root.wfEffColWidth
-                        height: (root.wfHeights[index] || 260)
+                        // 反馈轮15#1:宽度固定;高度 = 宽 × 纵横比(绑定随
+                        // wfAspects 变化,排布与渲染永远同一份高度 → 不重叠)
+                        width: root.wfCardWidth
+                        height: root.wfCardH(index)
                         Behavior on x { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                         Behavior on y { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-                        Behavior on width { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
                         z: wfMa.containsMouse || isSel ? 2 : 1
 
                         readonly property bool isSel: listView.currentIndex === index
                         readonly property real lift: isSel ? 6 : (wfMa.containsMouse ? 3 : 0)
 
-                        // 视口 ±600px 才解码,滚远即卸载(反馈轮12#6)
+                        // 视口 ±800px 才解码,滚远即卸载(反馈轮12#6;
+                        // 反馈轮15#3 余量加大,翻页后新卡不至于先白后图)
                         property bool nearView: {
                             root.wfPosVersion;      // 重排后位置变化也要重估
                             var yy = y;
-                            return yy > waterfall.contentY - 600
-                                && yy < waterfall.contentY + waterfall.height + 600;
+                            return yy > waterfall.contentY - 800
+                                && yy < waterfall.contentY + waterfall.height + 800;
                         }
                         property bool loadFailed: false
                         property string imgSource: path
@@ -566,16 +593,16 @@ Rectangle {
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true
                                 cache: false
-                                sourceSize.width: Math.round(root.wfEffColWidth)
+                                sourceSize.width: Math.round(root.wfCardWidth)
                                 source: wfCell.nearView ? wfCell.imgSource : ""
                                 onStatusChanged: {
                                     if (status === Image.Ready && implicitWidth > 0) {
-                                        // 显示宽 = 列宽 - 2px 边距 ×2,高按纵横比 + 边距
-                                        var h = Math.round((root.wfEffColWidth - 4)
-                                                           * implicitHeight / implicitWidth) + 4;
-                                        var old = root.wfHeights[index];
-                                        if (!old || Math.abs(old - h) > 1) {
-                                            root.wfHeights[index] = h;
+                                        // 反馈轮15#2:只存纵横比,高度由
+                                        // wfCardH 推导(见根级注释)。
+                                        var a = implicitHeight / implicitWidth;
+                                        var old = root.wfAspects[index];
+                                        if (old === undefined || Math.abs(old - a) > 0.01) {
+                                            root.wfAspects[index] = a;
                                             root.wfRelayout();
                                         }
                                     } else if (status === Image.Error) {
