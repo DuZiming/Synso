@@ -51,31 +51,73 @@ Rectangle {
         }
     }
 
-    // 反馈轮4#4:总览根 = 各盘按物理用量占比(内环),第二环起为盘内
-    // 已索引内容。name 留空(chainPath 拼路径会过滤它),盘节点名用盘
-    // 路径,双击下钻直达该盘。引擎刚开时热索引未载完,盘子树会落空
-    // —— 重试至多 3 次(每次 2s),仍空则按现状显示。
+    // 反馈轮6#5:总览根 = 第一环物理硬盘(Get-Disk 容量规格),第二环
+    // 该盘的分区(按已用容量,第三环起为盘内已索引内容)。硬盘节点名
+    // 不是路径(isDisk 标记,双击不下钻)。diskMap 未就绪/失败时回退到
+    // 按卷平铺,等 diskMapReady 到达后重组。引擎刚开时热索引未载完,
+    // 盘内子树会落空 —— 重试至多 3 次(每次 2s),仍空则按现状显示。
     property int compositeRetries: 0
     Timer {
         id: compositeRetryTimer
         interval: 2000
         onTriggered: if (rootPath === "") loadCompositeRoot()
     }
+    function volumeUsed(v) {
+        return Math.max(0, (v.total_bytes || 0) - (v.available_bytes || 0));
+    }
+    function volumeSubTree(v) {
+        try { return JSON.parse(bridge.capacityTreeJson(v.path, 6)); }
+        catch (e) { return null; }
+    }
     function loadCompositeRoot() {
         var root2 = { name: "", bytes: 0, children: [] };
         var missing = false;
-        for (var i = 0; i < volumes.length; i++) {
-            var v = volumes[i];
-            var used = Math.max(0, (v.total_bytes || 0) - (v.available_bytes || 0));
-            var sub = null;
-            try { sub = JSON.parse(bridge.capacityTreeJson(v.path, 7)); } catch (e) { sub = null; }
-            if (!sub) missing = true;
-            root2.children.push({
-                name: v.path,
-                bytes: used,
-                children: sub ? (sub.children || []) : [],
-            });
-            root2.bytes += used;
+
+        var diskMap = [];
+        try { diskMap = JSON.parse(bridge.diskMapJson() || "[]"); } catch (e) { diskMap = []; }
+
+        if (diskMap.length > 0) {
+            // 硬盘 → 分区两层(反馈轮6#5)
+            for (var d = 0; d < diskMap.length; d++) {
+                var disk = diskMap[d];
+                var diskNode = { name: disk.name || ("硬盘 " + (d + 1)),
+                                 isDisk: true, bytes: disk.size || 0, children: [] };
+                var parts = disk.partitions || [];
+                for (var p = 0; p < parts.length; p++) {
+                    var letter = String(parts[p] || "").toUpperCase().slice(0, 2);  // "C:"
+                    var vol = null;
+                    for (var vi = 0; vi < volumes.length; vi++) {
+                        if (String(volumes[vi].path || "").toUpperCase().slice(0, 2) === letter) {
+                            vol = volumes[vi]; break;
+                        }
+                    }
+                    if (!vol) continue;  // 无卷信息(未入册/无盘符)不画
+                    var sub = volumeSubTree(vol);
+                    if (!sub) missing = true;
+                    diskNode.children.push({
+                        name: vol.path,
+                        bytes: volumeUsed(vol),
+                        children: sub ? (sub.children || []) : [],
+                    });
+                }
+                diskNode.children.sort(function(a, b) { return b.bytes - a.bytes; });
+                root2.children.push(diskNode);
+                root2.bytes += diskNode.bytes;
+            }
+            root2.children.sort(function(a, b) { return b.bytes - a.bytes; });
+        } else {
+            // 回退:逐卷平铺(第一环 = 卷)
+            for (var i = 0; i < volumes.length; i++) {
+                var v = volumes[i];
+                var sub2 = volumeSubTree(v);
+                if (!sub2) missing = true;
+                root2.children.push({
+                    name: v.path,
+                    bytes: volumeUsed(v),
+                    children: sub2 ? (sub2.children || []) : [],
+                });
+                root2.bytes += volumeUsed(v);
+            }
         }
         // Engine not open yet (creation-time load raced the deferred
         // open): volumes came back empty. Leave treeData NULL so the
@@ -86,7 +128,6 @@ Rectangle {
             compositeRetryTimer.restart();
             return;
         }
-        root2.children.sort(function(a, b) { return b.bytes - a.bytes; });
         treeData = root2;
         rebuildSegments();
         selectedChain = [];
@@ -100,13 +141,15 @@ Rectangle {
     // {depth, a0, a1, key} for every ring segment, key = "0/4/2" chain
     // indices. Rebuilt only when the tree changes — paint and hit
     // tests are O(n) scans with no tree walk, no per-frame allocation.
+    // 反馈轮6#5:根从 depth -1 起走 —— 根自身不再画整圈(那个"第一环
+    // 点不亮"的匿名环),第一环直接是根的孩子(总览=硬盘/单盘=顶层目录)。
     property var flatSegs: []
     function rebuildSegments() {
         if (!treeData) { flatSegs = []; return; }
         var segs = [];
         (function walk(node, depth, a0, a1, key) {
             if (depth >= 8) return;
-            segs.push({ depth: depth, a0: a0, a1: a1, key: key });
+            if (depth >= 0) segs.push({ depth: depth, a0: a0, a1: a1, key: key });
             if (!node.children || node.children.length === 0) return;
             var total = 0;
             for (var i = 0; i < node.children.length; i++) total += node.children[i].bytes;
@@ -118,7 +161,7 @@ Rectangle {
                      key === "" ? String(j) : key + "/" + j);
                 a += span;
             }
-        })(treeData, 0, 0, Math.PI * 2, "");
+        })(treeData, -1, 0, Math.PI * 2, "");
         flatSegs = segs;
     }
 
@@ -151,6 +194,13 @@ Rectangle {
         function onStatsChanged() {
             if (!treeData) reload();
         }
+        // 反馈轮6#5:硬盘映射异步到达(首次进入容量页才发起采集)
+        function onDiskMapReady() {
+            if (rootPath === "") {
+                compositeRetries = 0;
+                loadCompositeRoot();
+            }
+        }
     }
 
     // Page-activation reload: Main.qml calls this when the page becomes
@@ -180,16 +230,17 @@ Rectangle {
     }
 
     // Index-relative path of a chain (root name + child names).
+    // 硬盘节点(isDisk)不是路径,拼路径时跳过(反馈轮6#5)。
     function chainPath(chain) {
         if (!treeData) return "";
-        var parts = [treeData.name || ""];
+        var parts = [];
         var node = treeData;
         for (var i = 0; i < chain.length; i++) {
             if (!node.children || chain[i] >= node.children.length) break;
             node = node.children[chain[i]];
-            parts.push(node.name || "");
+            if (!node.isDisk && (node.name || "") !== "") parts.push(node.name);
         }
-        return parts.filter(function(p) { return p !== ""; }).join("/");
+        return parts.join("/");
     }
 
     ColumnLayout {
@@ -309,7 +360,7 @@ Rectangle {
                     spacing: 8
 
                     Text { text: "路径 · 当前 → 顶层"; font.pixelSize: 12; font.bold: true }
-                    Rectangle { Layout.fillWidth: true; height: 1; color: "#e8e8e8" }
+                    Rectangle { Layout.fillWidth: true; height: 1; color: "#e8e8e8"; Layout.bottomMargin: 4 }
 
                     // Build path chain from selectedChain
                     Column {
@@ -335,13 +386,18 @@ Rectangle {
 
                             Rectangle {
                                 width: parent ? parent.width : 160
-                                height: 38
+                                height: 40
                                 radius: 8
                                 color: index === pathRepeater.count - 1 ? "#e8f5f0" : "transparent"
 
+                                // 反馈轮6#9:行内容整体垂直居中,文字
+                                // 不再紧贴行顶;名称右缘留白可省略。
                                 Column {
-                                    anchors.fill: parent
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
                                     anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
                                     Text {
                                         text: modelData.name
                                         font.pixelSize: 11; font.bold: true
@@ -391,7 +447,10 @@ Rectangle {
 
                     for (var i = 0; i < root.flatSegs.length; i++) {
                         var s = root.flatSegs[i];
-                        var sel = s.key === "" || s.key === selKey
+                        // 反馈轮6#6:弧长 < ~0.26° 的发丝段不画 —— 节点
+                        // 预算提到 100k 后深环全是这类段,画了也是锯齿。
+                        if (s.a1 - s.a0 < 0.0045) continue;
+                        var sel = s.key === selKey
                                   || selKey.indexOf(s.key + "/") === 0;
                         var r0 = ringW * s.depth + base;
                         var r1 = r0 + ringW - 2;
@@ -422,20 +481,14 @@ Rectangle {
                         ctx.fill();
                     }
 
-                    // Center hub label
-                    ctx.fillStyle = "rgba(255,255,255,0.85)";
+                    // Center hub:干净的圆点,不放容量数字(反馈轮6#4)。
+                    ctx.fillStyle = "rgba(255,255,255,0.9)";
                     ctx.beginPath();
-                    ctx.arc(cx, cy, Math.max(16, base + 2), 0, Math.PI * 2);
+                    ctx.arc(cx, cy, Math.max(14, base + 2), 0, Math.PI * 2);
                     ctx.fill();
                     ctx.strokeStyle = "#2e8a76";
                     ctx.lineWidth = 1.5;
                     ctx.stroke();
-
-                    ctx.fillStyle = "#1f6455";
-                    ctx.font = "bold 10px sans-serif";
-                    ctx.textAlign = "center";
-                    ctx.textBaseline = "middle";
-                    ctx.fillText(formatBytes(treeData.bytes || 0), cx, cy);
                 }
 
                 // 反馈#3:wheel zoom was laggy — coalesce events into one
@@ -503,10 +556,13 @@ Rectangle {
                     onDoubleClicked: function(mouse) {
                         // Drill: re-root the tree at the clicked segment.
                         var chain = root.hitChain(mouse.x, mouse.y);
-                        if (chain && chain.length > 0) {
-                            var path = chainPath(chain);
-                            if (path !== "") loadTree(path);
-                        }
+                        if (!chain || chain.length === 0) return;
+                        // 硬盘节点不是路径,不下钻(反馈轮6#5)。
+                        var node = treeData;
+                        for (var i = 0; i < chain.length; i++) node = node.children[chain[i]];
+                        if (node.isDisk) return;
+                        var path = chainPath(chain);
+                        if (path !== "") loadTree(path);
                     }
                 }
             }
@@ -553,77 +609,78 @@ Rectangle {
                     }
 
                     Text { text: "子目录 · 按大小"; font.pixelSize: 12; font.bold: true }
-                    Rectangle { Layout.fillWidth: true; height: 1; color: "#e8e8e8"; Layout.bottomMargin: 2 }
+                    Rectangle { Layout.fillWidth: true; height: 1; color: "#e8e8e8"; Layout.bottomMargin: 4 }
 
-                    // Children list
-                    Flickable {
+                    // Children list — 反馈轮6#7/#9:ListView 虚拟化(旧
+                    // Repeater 首次点击一次性实例化全部子行 → 卡顿的元
+                    // 凶),行高 46 + 顶部留白;悬停只换底色,不再上移
+                    // (旧 Translate 上移会被卡片 clip 裁掉上缘)。
+                    ListView {
+                        id: childList
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        contentHeight: childrenCol.height
                         clip: true
+                        spacing: 4
+                        topMargin: 4
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                        Column {
-                            id: childrenCol
-                            width: parent ? parent.width : 200
-                            spacing: 3
+                        model: {
+                            var node = selectedNode();
+                            return node ? (node.children || []) : [];
+                        }
 
-                            Repeater {
-                                model: {
-                                    var node = selectedNode();
-                                    return node ? (node.children || []) : [];
+                        delegate: Rectangle {
+                            width: childList.width
+                            height: 46
+                            radius: 8
+                            color: ma2.containsMouse ? "#eef5f1" : "transparent"
+
+                            Column {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                anchors.topMargin: 7
+                                spacing: 4
+
+                                RowLayout {
+                                    width: parent.width
+                                    Text {
+                                        text: modelData.name
+                                        font.pixelSize: 11; font.bold: true
+                                        color: "#2b323c"
+                                        elide: Text.ElideMiddle
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: formatBytes(modelData.bytes)
+                                        font.pixelSize: 10; color: "#59626d"
+                                        font.features: ({ "tnum": 1 })
+                                    }
                                 }
-
+                                // Bar — share of the SELECTED node's bytes
                                 Rectangle {
-                                    width: parent ? parent.width : 200
-                                    height: 42
-                                    radius: 8
-                                    color: ma2.containsMouse ? "#f0f0f0" : "transparent"
-                                    border.width: ma2.containsMouse ? 1 : 0
-                                    border.color: "#2e8a76"
-                                    transform: Translate {
-                                        y: ma2.containsMouse ? -2 : 0
-                                        Behavior on y { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                    width: {
+                                        var p = selectedNode();
+                                        var denom = p ? p.bytes : 0;
+                                        return denom > 0
+                                            ? Math.min(parent.width, (modelData.bytes / denom) * parent.width)
+                                            : 0;
                                     }
-
-                                    Column {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 8
-                                        spacing: 1
-                                        RowLayout {
-                                            width: parent.width
-                                            Text {
-                                                text: modelData.name
-                                                font.pixelSize: 11; font.bold: true
-                                                elide: Text.ElideMiddle
-                                                Layout.fillWidth: true
-                                            }
-                                            Text {
-                                                text: formatBytes(modelData.bytes)
-                                                font.pixelSize: 10; color: "#59626d"
-                                                font.features: ({ "tnum": 1 })
-                                            }
-                                        }
-                                        // Bar
-                                        Rectangle {
-                                            width: Math.min(parent.parent.width - 16, (modelData.bytes / (treeData ? treeData.bytes : 1)) * 200)
-                                            height: 3; radius: 2
-                                            color: "#2e8a76"; opacity: 0.6
-                                        }
-                                    }
-                                    MouseArea {
-                                        id: ma2
-                                        anchors.fill: parent
-                                        hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: {
-                                            // Click child → extend chain
-                                            var nc = selectedChain.slice();
-                                            nc.push(index);
-                                            selectedChain = nc;
-                                            canvas.requestPaint();
-                                        }
-                                    }
+                                    height: 3; radius: 2
+                                    color: "#2e8a76"; opacity: 0.6
+                                }
+                            }
+                            MouseArea {
+                                id: ma2
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    // Click child → extend chain
+                                    var nc = selectedChain.slice();
+                                    nc.push(index);
+                                    selectedChain = nc;
+                                    canvas.requestPaint();
                                 }
                             }
                         }
