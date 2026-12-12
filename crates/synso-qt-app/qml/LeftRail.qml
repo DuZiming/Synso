@@ -2,11 +2,10 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-// LeftRail: 系统资料库 group (全部/图片/视频/音频/文档/智能目录,
-// collapsible, collapsed by default — feedback #2/#3) + tools.
-// Collapse: 48px icon strip; AUTO mode (default) expands on hover and
-// collapses when the mouse leaves; the toggle button FIXES the state
-// (pinned), the pin button returns to auto (feedback #6).
+// LeftRail: 系统资料库 group (全部/图片/视频/音频/文档, collapsible,
+// collapsed by default) + 智能目录 sibling + tools.
+// 反馈轮5#1: NO hover-expand — the rail opens/closes ONLY via the bottom
+// button (same spot in both states, separator line above it).
 
 Rectangle {
     id: root
@@ -19,13 +18,9 @@ Rectangle {
     border.width: 1
     clip: true
 
-    // ── Collapse state machine ──
-    property bool pinned: false            // manual fix (toggle button)
-    property bool pinnedExpanded: true     // the fixed state
-    readonly property bool expanded: pinned ? pinnedExpanded : railMa.containsMouse
+    // ── Expand state(仅底部按钮切换) ──
+    property bool expanded: false
     readonly property int effectiveWidth: expanded ? 200 : 48
-    // Width animation lives in Main.qml (Behavior on Layout.preferredWidth):
-    // Behaviors on readonly properties are not reliable.
 
     // ── Library group ──
     property bool groupExpanded: false     // 系统资料库, default collapsed
@@ -47,15 +42,7 @@ Rectangle {
         railCounts = [fileModel.totalCount, 0, 0, 0, 0];
     }
 
-    // Hover detection for auto mode. A MouseArea with NoButton (never
-    // grabs clicks) — the HoverHandler variant's `hovered` stuck true
-    // after the width shrank with no Behavior smoothing the transition.
-    MouseArea {
-        id: railMa
-        anchors.fill: parent
-        hoverEnabled: true
-        acceptedButtons: Qt.NoButton
-    }
+    // (hover auto-expand removed — 反馈轮5#1: button-only)
 
     // ── Inline SVG icon (B2 §4: 1.7px round line, no files) ──
     component RailIcon : Item {
@@ -207,13 +194,8 @@ Rectangle {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
-                    if (root.expanded) {
-                        root.groupExpanded = !root.groupExpanded;
-                    } else {
-                        // Collapsed strip: the group icon expands the rail.
-                        root.pinned = false;  // let hover/next-leave manage; open now
-                        root.groupExpanded = true;
-                    }
+                    if (!root.expanded) root.expanded = true;
+                    root.groupExpanded = !root.groupExpanded;
                 }
             }
         }
@@ -304,75 +286,31 @@ Rectangle {
 
         Item { height: 4 }
 
-        // ── 底部:收起/展开按钮 + 📌(反馈轮4#2:固定在底部,收起与
-        // 展开状态位置一致;收起态仅按钮居中) ──
-        Item { height: 4 }
+        // ── 底部:分栏线 + 展开按钮(反馈轮5#1:唯一开关,两种状态同位) ──
+        Item { height: 8 }
+        Rectangle {
+            height: 1
+            width: parent.width - 16
+            anchors.horizontalCenter: parent.horizontalCenter
+            color: "#e4e7ec"
+        }
+        Item { height: 8 }
 
         Rectangle {
-            visible: !root.expanded
-            width: 30; height: 26; radius: 7
+            width: 32; height: 28; radius: 8
             anchors.horizontalCenter: parent.horizontalCenter
-            color: collapseBtnMa.containsMouse ? "#f0f0f0" : "transparent"
+            color: expandBtnMa.containsMouse ? "#f0f0f0" : "transparent"
             Text {
                 anchors.centerIn: parent
-                text: "⟩"; font.pixelSize: 13; color: "#59626d"
+                text: root.expanded ? "⟨" : "⟩"
+                font.pixelSize: 13; color: "#59626d"
             }
             MouseArea {
-                id: collapseBtnMa
+                id: expandBtnMa
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: { root.pinnedExpanded = true; root.pinned = true; }
-            }
-        }
-
-        Row {
-            visible: root.expanded
-            spacing: 2
-            leftPadding: 2
-
-            Rectangle {
-                width: 26; height: 26; radius: 7
-                color: toggleBtnMa.containsMouse ? "#f0f0f0" : "transparent"
-                Text {
-                    anchors.centerIn: parent
-                    text: "⟨"; font.pixelSize: 13; color: "#59626d"
-                }
-                MouseArea {
-                    id: toggleBtnMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: { root.pinnedExpanded = false; root.pinned = true; }
-                }
-            }
-
-            Rectangle {
-                width: 28; height: 28; radius: 8
-                visible: root.expanded
-                color: pinMa.containsMouse ? "#f0f0f0" : "transparent"
-                opacity: root.pinned ? 1.0 : 0.45
-                RailIcon {
-                    anchors.centerIn: parent
-                    iscale: 0.8
-                    icolor: root.pinned ? "#2e8a76" : "#8b95a0"
-                    svgPath: "M12 3l2 5 5 .7-3.6 3.5.9 5-4.3-2.3-4.3 2.3.9-5L5 8.7 10 8z"
-                }
-                MouseArea {
-                    id: pinMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        // Pin button: pinned → return to auto; auto → pin now.
-                        if (root.pinned) {
-                            root.pinned = false;
-                        } else {
-                            root.pinnedExpanded = root.expanded;
-                            root.pinned = true;
-                        }
-                    }
-                }
+                onClicked: root.expanded = !root.expanded
             }
         }
     }
