@@ -304,6 +304,19 @@ QList<qint64> EngineBridge::railCountsList() {
     return out;
 }
 
+// ── 反馈轮8#2:搜索态的五联分类计数(左栏角标随查询变更) ──
+
+QList<qint64> EngineBridge::searchCountsList(const QString& query) {
+    QList<qint64> out {0, 0, 0, 0, 0};
+    if (!m_handle) return out;
+    const QByteArray q = query.toUtf8();
+    if (int64_t* counts = synso_search_counts(m_handle, q.constData())) {
+        for (int i = 0; i < 5; i++) out[i] = counts[i];
+        synso_free_i64_array(counts);
+    }
+    return out;
+}
+
 // ── 反馈轮6#5:物理硬盘 → 分区映射 ──
 
 QString EngineBridge::diskMapJson() {

@@ -96,6 +96,10 @@ public:
     // rail_counts 的一次 QML 可调用包装,左栏各类角标用。
     Q_INVOKABLE QList<qint64> railCountsList();
 
+    // 反馈轮8#2:同一组计数,但统计对象是"当前搜索的匹配集"——查询
+    // 生效时左栏角标显示各类型搜到了多少,清空搜索后回落全库计数。
+    Q_INVOKABLE QList<qint64> searchCountsList(const QString& query);
+
     // 反馈轮6#5:物理硬盘 → 分区映射(JSON:[{name,size,partitions:
     // ["C:\\",…]}])。首次调用为空并异步启动 PowerShell 采集,完成后
     // diskMapReady 再发;容量图据此画"第一环=硬盘,第二环=分区"。

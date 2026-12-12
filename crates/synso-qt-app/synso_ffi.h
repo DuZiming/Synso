@@ -64,6 +64,10 @@ SynsoBrowseResult synso_search(SynsoEngineHandle* handle,
 
 int64_t* synso_rail_counts(SynsoEngineHandle* handle);
 
+// 反馈轮8#2: the rail's five per-type counts over the SEARCH match set
+// (the badges while a query is live). Free with synso_free_i64_array.
+int64_t* synso_search_counts(SynsoEngineHandle* handle, const char* query);
+
 // ── Library stats (status bar) ──
 
 SynsoLibraryStatsC synso_library_stats(SynsoEngineHandle* handle);
