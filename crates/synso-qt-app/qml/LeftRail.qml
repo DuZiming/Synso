@@ -34,7 +34,9 @@ Rectangle {
         { label: "文档", scope: '{"kind":"byType","value":{"t":"doc"}}', icon: "M6 3h8l4 4v14H6z M14 3v4h4" },
     ]
 
-    property var railCounts: [0, 0, 0, 0, 0]
+    // 反馈轮9#3:计数 0 要显示"0",不能和"还没取到"混在一个 falsy 里
+    // ——默认 -1 表示未知(显示"…"),取到后 0 也是有效值。
+    property var railCounts: [-1, -1, -1, -1, -1]
 
     Timer { interval: 1500; running: true; repeat: false; onTriggered: refreshCounts() }
     Timer { interval: 30000; running: true; repeat: true; onTriggered: refreshCounts() }
@@ -252,7 +254,9 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                         Text {
-                            text: root.railCounts[index] || "…"
+                            // -1=未知显示"…";0 显示"0"(反馈轮9#3)
+                            text: root.railCounts[index] < 0 ? "…"
+                                 : String(root.railCounts[index])
                             font.pixelSize: 10; color: "#8b95a0"
                             anchors.verticalCenter: parent.verticalCenter
                         }

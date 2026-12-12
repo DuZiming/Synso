@@ -9,12 +9,22 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     radius: 14
-    color: Qt.rgba(1, 1, 1, 0.78)
+    // 反馈轮9#7:页面底色加深为实色浅灰,白色卡片和背景拉开层次。
+    color: "#eef1f5"
     clip: true
 
     // 反馈轮4#10:大组(几百成员)一次性物化导致展开/收起卡顿——
     // 默认只物化前 50 个,"显示全部"按组放开。键为组名/哈希。
     property var showAllMap: ({})
+    // 反馈轮9#5:组名/哈希过滤
+    property string groupFilter: ""
+
+    function filterMatches(name, hash) {
+        var f = root.groupFilter.trim().toLowerCase();
+        if (f === "") return true;
+        return String(name || "").toLowerCase().indexOf(f) >= 0
+            || String(hash || "").toLowerCase().indexOf(f) >= 0;
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -38,6 +48,22 @@ Rectangle {
             }
 
             Item { Layout.fillWidth: true }
+
+            // 反馈轮9#5:分组搜索框(匹配组名或哈希前缀)
+            TextField {
+                id: groupSearch
+                Layout.preferredWidth: 180
+                placeholderText: "搜索分组…"
+                font.pixelSize: 11
+                color: "#2b323c"
+                background: Rectangle {
+                    radius: 12
+                    color: "#ffffff"
+                    border.color: groupSearch.activeFocus ? "#2e8a76" : "#dfe2ea"
+                    border.width: 1
+                }
+                onTextChanged: root.groupFilter = text
+            }
 
             ComboBox {
                 id: typeFilter
@@ -74,9 +100,29 @@ Rectangle {
                 readonly property bool full: !!root.showAllMap[groupKey]
                 readonly property int shownCount: full ? memberArray.length
                                                        : Math.min(memberArray.length, 50)
-                height: expanded
+                // 反馈轮9#5:搜索过滤不命中 → 高度 0(整卡让位)
+                readonly property bool matchesFilter:
+                    root.filterMatches(groupName, groupHash)
+                // 反馈轮9#6:成员行"用时再物化"——旧实现 50 行在委托
+                // 创建时就全建好,展开/收起都在同一帧里翻可见性,卡顿
+                // 即来源于此。展开后 30ms 再建,收起即销毁。(expanded 是
+                // 模型角色,不能直接挂 onChanged——镜像成属性接信号。)
+                property bool rowsLive: false
+                property bool wasExpanded: expanded
+                onWasExpandedChanged: {
+                    if (wasExpanded) rowDelay.restart();
+                    else rowsLive = false;
+                }
+                Timer {
+                    id: rowDelay
+                    interval: 30
+                    onTriggered: groupCard.rowsLive = true
+                }
+                height: !matchesFilter ? 0
+                     : expanded
                         ? 38 + shownCount * 32 + (memberArray.length > shownCount ? 32 : 0) + 4
                         : 38
+                visible: matchesFilter
 
                 radius: 9
                 // 反馈轮6#8:纯白卡 + 明确描边,和玻璃底拉开层次。
@@ -156,8 +202,10 @@ Rectangle {
                     spacing: 0
 
                     Repeater {
-                        model: groupCard.full ? groupCard.memberArray
-                                              : groupCard.memberArray.slice(0, 50)
+                        model: groupCard.rowsLive
+                               ? (groupCard.full ? groupCard.memberArray
+                                                 : groupCard.memberArray.slice(0, 50))
+                               : []
 
                         Rectangle {
                             width: parent ? parent.width : 400
@@ -258,7 +306,9 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 34
             radius: 6
-            color: "#f8f9fa"
+            color: "#ffffff"
+            border.color: "#e4e8ee"
+            border.width: 1
 
             RowLayout {
                 anchors.fill: parent

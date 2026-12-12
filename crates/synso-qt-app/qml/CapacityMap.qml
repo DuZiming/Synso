@@ -27,10 +27,25 @@ Rectangle {
     property real panX: 0           // 中键拖动平移(反馈轮4#5)
     property real panY: 0
     property bool showUnindexedHint: false
+    // 反馈轮9#4/#8:重活(组合根 2×100k 节点树)不再堵在点击/启动的
+    // 调用栈里——reload 先调度再干,页面立刻可见,数据后到。
+    property bool mapLoading: false
+    property bool pageActive: false       // Main 绑定:当前是否在本页
+    property string pendingPath: "\u0000none"
+    Timer {
+        id: heavyLoadTimer
+        interval: 0
+        onTriggered: loadTree(pendingPath === "\u0000none" ? rootPath : pendingPath)
+    }
+    function scheduleLoad(path) {
+        pendingPath = path;
+        mapLoading = true;
+        heavyLoadTimer.restart();
+    }
 
     function loadTree(path) {
         rootPath = path;
-        if (!bridge) return;
+        if (!bridge) { mapLoading = false; return; }
         if (path === "") {
             loadCompositeRoot();
             return;
@@ -49,6 +64,7 @@ Rectangle {
             panX = 0; panY = 0;
             canvas.requestPaint();
         }
+        mapLoading = false;
     }
 
     // 反馈轮6#5:总览根 = 第一环物理硬盘(Get-Disk 容量规格),第二环
@@ -122,7 +138,7 @@ Rectangle {
         // Engine not open yet (creation-time load raced the deferred
         // open): volumes came back empty. Leave treeData NULL so the
         // statsChanged guard's `if (!treeData) reload()` still heals.
-        if (root2.children.length === 0) return;
+        if (root2.children.length === 0) { mapLoading = false; return; }
         if (missing && compositeRetries < 3) {
             compositeRetries++;
             compositeRetryTimer.restart();
@@ -135,6 +151,7 @@ Rectangle {
         rootVolume = null;
         panX = 0; panY = 0;
         canvas.requestPaint();
+        mapLoading = false;
     }
 
     // ── Flat segment cache ──
@@ -182,29 +199,30 @@ Rectangle {
         volumeBox.model = volumes.map(function(v) {
             return { label: (v.label || v.path) + " (" + v.path + ")", path: v.path };
         });
-        // Default: load from a common root (empty = all)
-        loadTree("");
+        // 反馈轮9#8:启动不再同步拉组合根(曾把主线程堵住数秒,列表
+        // 兜底计时器全被拖过点)——进本页时由 Main 调 reload() 再载。
     }
 
     // The engine's open completes with a statsChanged emission — the
     // creation-time load ran against a closed handle, so catch that
-    // moment once.
+    // moment once. 反馈轮9#8:只在已经在本页时才拉(否则启动就被拖住)。
     Connections {
         target: bridge
         function onStatsChanged() {
-            if (!treeData) reload();
+            if (!treeData && pageActive) scheduleLoad("");
         }
         // 反馈轮6#5:硬盘映射异步到达(首次进入容量页才发起采集)
         function onDiskMapReady() {
             if (rootPath === "") {
                 compositeRetries = 0;
-                loadCompositeRoot();
+                mapLoading = true;
+                loadCompositeRoot();   // 出口自理 mapLoading
             }
         }
     }
 
     // Page-activation reload: Main.qml calls this when the page becomes
-    // current.
+    // current. 反馈轮9#8:先调度——点击立刻切页,数据加载中给提示。
     function reload() {
         try {
             volumes = JSON.parse(bridge.volumeListJson());
@@ -214,7 +232,7 @@ Rectangle {
         volumeBox.model = volumes.map(function(v) {
             return { label: (v.label || v.path) + " (" + v.path + ")", path: v.path };
         });
-        loadTree(rootPath);
+        scheduleLoad(rootPath);
     }
 
     // Node at the end of selectedChain (or the root when nothing is
@@ -271,7 +289,7 @@ Rectangle {
                     textRole: "label"
                     // model is a plain JS array — index it, don't .get().
                     onActivated: function(index) {
-                        loadTree(volumeBox.model[index].path);
+                        scheduleLoad(volumeBox.model[index].path);
                     }
                 }
 
@@ -339,6 +357,35 @@ Rectangle {
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
+
+            // 反馈轮9#4/#8:加载中浮层——页面先见,数据后到,点击不再
+            // 感知"死了"。重活期间用户看得到状态而不是乱点。
+            Column {
+                anchors.centerIn: parent
+                z: 6
+                visible: root.mapLoading
+                spacing: 10
+                Rectangle {
+                    width: 208; height: 96; radius: 12
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    color: Qt.rgba(1, 1, 1, 0.92)
+                    border.color: "#e0e0e0"
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 8
+                        BusyIndicator {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            running: root.mapLoading
+                            implicitWidth: 30; implicitHeight: 30
+                        }
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: "容量数据加载中…"
+                            font.pixelSize: 11; color: "#59626d"
+                        }
+                    }
+                }
+            }
 
             // Left floating card: path (current → top)
             Rectangle {

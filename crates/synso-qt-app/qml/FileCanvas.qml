@@ -32,6 +32,15 @@ Rectangle {
         repeat: false
         onTriggered: if (fileModel.totalCount === 0) fileModel.reload()
     }
+    // 反馈轮9#2:引擎慢启动兜底——两个固定延时的兜底计时器都放过之后
+    // 引擎才 open 完(冷盘/DB 忙)的窗口期,靠 statsChanged(引擎 open
+    // 完成的可靠信号)再补拉一次,列表不再停在空白。
+    Connections {
+        target: bridge
+        function onStatsChanged() {
+            if (fileModel.totalCount === 0) fileModel.reload();
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -215,14 +224,14 @@ Rectangle {
 
                 SortHeader { label: "文件名"; key: 0; Layout.fillWidth: true }
                 SortHeader {
-                    label: "大小"; key: 2
-                    colWidth: root.sizeColWidth
-                    onWidthDragged: root.sizeColWidth = Math.max(54, root.sizeColWidth - dx)
-                }
-                SortHeader {
                     label: "修改时间"; key: 3
                     colWidth: root.mtimeColWidth
                     onWidthDragged: root.mtimeColWidth = Math.max(84, root.mtimeColWidth - dx)
+                }
+                SortHeader {
+                    label: "大小"; key: 2
+                    colWidth: root.sizeColWidth
+                    onWidthDragged: root.sizeColWidth = Math.max(54, root.sizeColWidth - dx)
                 }
             }
         }
@@ -291,20 +300,20 @@ Rectangle {
                     }
                     // 反馈轮8#6:列分隔线,与表头分隔对齐
                     Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.topMargin: 5; Layout.bottomMargin: 5; color: "#e4e9f0" }
+                    // 反馈轮9#9:列序 修改时间在前、内容左对齐
+                    Text {
+                        text: mtimeText || ""
+                        font.pixelSize: 11; color: "#8b95a0"
+                        font.features: ({ "tnum": 1 })
+                        Layout.preferredWidth: root.mtimeColWidth - 13
+                    }
+                    Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.topMargin: 5; Layout.bottomMargin: 5; color: "#e4e9f0" }
                     Text {
                         text: sizeText || ""
                         font.pixelSize: 11; color: "#59626d"
                         font.features: ({ "tnum": 1 })
                         horizontalAlignment: Text.AlignRight
                         Layout.preferredWidth: root.sizeColWidth - 13
-                    }
-                    Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.topMargin: 5; Layout.bottomMargin: 5; color: "#e4e9f0" }
-                    Text {
-                        text: mtimeText || ""
-                        font.pixelSize: 11; color: "#8b95a0"
-                        font.features: ({ "tnum": 1 })
-                        horizontalAlignment: Text.AlignRight
-                        Layout.preferredWidth: root.mtimeColWidth - 13
                     }
                 }
 

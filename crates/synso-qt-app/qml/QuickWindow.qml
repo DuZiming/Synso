@@ -268,11 +268,11 @@ Window {
                         anchors.bottomMargin: 6
                         spacing: 10
 
-                        // 文件类型图标(按扩展名分类的线型 SVG)
+                        // 文件类型图标(按扩展名分类的线型 SVG,垂直居中)
                         Image {
                             Layout.preferredWidth: 18
                             Layout.preferredHeight: 18
-                            Layout.alignment: Qt.AlignTop
+                            Layout.alignment: Qt.AlignVCenter
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             source: "data:image/svg+xml;utf8," +

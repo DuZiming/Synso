@@ -116,6 +116,7 @@ ApplicationWindow {
                     id: capacityView
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    pageActive: root.currentPage === "capacity"  // 反馈轮9#8
                 }
 
                 // Dedup view
