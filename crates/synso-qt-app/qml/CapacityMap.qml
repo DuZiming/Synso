@@ -24,11 +24,17 @@ Rectangle {
     property var volumes: []        // fixed volumes (Task 1 volume_list)
     property var rootVolume: null   // the volume object behind rootPath, if any
     property real scaleFactor: 1.0  // wheel zoom, clamped 0.6–1.6
+    property real panX: 0           // 中键拖动平移(反馈轮4#5)
+    property real panY: 0
     property bool showUnindexedHint: false
 
     function loadTree(path) {
         rootPath = path;
         if (!bridge) return;
+        if (path === "") {
+            loadCompositeRoot();
+            return;
+        }
         // Q_INVOKABLE QString wrapper — an owned copy, nothing to free.
         var json = bridge.capacityTreeJson(path, 8);
         if (json) {
@@ -40,8 +46,54 @@ Rectangle {
             for (var i = 0; i < volumes.length; i++) {
                 if (volumes[i].path === path) { rootVolume = volumes[i]; break; }
             }
+            panX = 0; panY = 0;
             canvas.requestPaint();
         }
+    }
+
+    // 反馈轮4#4:总览根 = 各盘按物理用量占比(内环),第二环起为盘内
+    // 已索引内容。name 留空(chainPath 拼路径会过滤它),盘节点名用盘
+    // 路径,双击下钻直达该盘。引擎刚开时热索引未载完,盘子树会落空
+    // —— 重试至多 3 次(每次 2s),仍空则按现状显示。
+    property int compositeRetries: 0
+    Timer {
+        id: compositeRetryTimer
+        interval: 2000
+        onTriggered: if (rootPath === "") loadCompositeRoot()
+    }
+    function loadCompositeRoot() {
+        var root2 = { name: "", bytes: 0, children: [] };
+        var missing = false;
+        for (var i = 0; i < volumes.length; i++) {
+            var v = volumes[i];
+            var used = Math.max(0, (v.total_bytes || 0) - (v.available_bytes || 0));
+            var sub = null;
+            try { sub = JSON.parse(bridge.capacityTreeJson(v.path, 7)); } catch (e) { sub = null; }
+            if (!sub) missing = true;
+            root2.children.push({
+                name: v.path,
+                bytes: used,
+                children: sub ? (sub.children || []) : [],
+            });
+            root2.bytes += used;
+        }
+        // Engine not open yet (creation-time load raced the deferred
+        // open): volumes came back empty. Leave treeData NULL so the
+        // statsChanged guard's `if (!treeData) reload()` still heals.
+        if (root2.children.length === 0) return;
+        if (missing && compositeRetries < 3) {
+            compositeRetries++;
+            compositeRetryTimer.restart();
+            return;
+        }
+        root2.children.sort(function(a, b) { return b.bytes - a.bytes; });
+        treeData = root2;
+        rebuildSegments();
+        selectedChain = [];
+        showUnindexedHint = false;
+        rootVolume = null;
+        panX = 0; panY = 0;
+        canvas.requestPaint();
     }
 
     // ── Flat segment cache ──
@@ -71,9 +123,10 @@ Rectangle {
     }
 
     // Ring geometry shared by paint and hit tests (mirror exactly).
+    // panX/panY shift the center (中键拖动, 反馈轮4#5).
     function geom() {
         var maxR = (Math.min(canvas.width, canvas.height) / 2 - 16) * scaleFactor;
-        return { cx: canvas.width / 2, cy: canvas.height / 2,
+        return { cx: canvas.width / 2 + panX, cy: canvas.height / 2 + panY,
                  maxR: maxR, ringW: maxR / 8, base: 14 * scaleFactor };
     }
 
@@ -253,7 +306,7 @@ Rectangle {
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 12
-                    spacing: 4
+                    spacing: 8
 
                     Text { text: "路径 · 当前 → 顶层"; font.pixelSize: 12; font.bold: true }
                     Rectangle { Layout.fillWidth: true; height: 1; color: "#e8e8e8" }
@@ -275,7 +328,7 @@ Rectangle {
                                     chain.push({ name: node.name, bytes: node.bytes });
                                 }
                                 if (chain.length === 0 && treeData) {
-                                    chain.push({ name: treeData.name || "根", bytes: treeData.bytes });
+                                    chain.push({ name: rootPath === "" ? "全部" : (treeData.name || "根"), bytes: treeData.bytes });
                                 }
                                 return chain;
                             }
@@ -313,6 +366,8 @@ Rectangle {
             Canvas {
                 id: canvas
                 anchors.fill: parent
+                // 反馈轮4#6:重绘走独立线程,滚轮缩放不再卡主线程
+                renderStrategy: Canvas.Threaded
 
                 onPaint: {
                     var ctx = getContext("2d");
@@ -399,6 +454,22 @@ Rectangle {
                     onTriggered: canvas.requestPaint()
                 }
 
+                // 中键拖动平移(反馈轮4#5)
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.MiddleButton
+                    cursorShape: Qt.SizeAllCursor
+                    property point lastPt
+                    onPressed: function(mouse) { lastPt = Qt.point(mouse.x, mouse.y); }
+                    onPositionChanged: function(mouse) {
+                        if (!pressed) return;
+                        root.panX += mouse.x - lastPt.x;
+                        root.panY += mouse.y - lastPt.y;
+                        lastPt = Qt.point(mouse.x, mouse.y);
+                        canvas.requestPaint();
+                    }
+                }
+
                 MouseArea {
                     anchors.fill: parent
                     onClicked: function(mouse) {
@@ -457,7 +528,7 @@ Rectangle {
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 12
-                    spacing: 4
+                    spacing: 8
 
                     // Unindexed hint (gray-segment click)
                     Rectangle {
@@ -482,7 +553,7 @@ Rectangle {
                     }
 
                     Text { text: "子目录 · 按大小"; font.pixelSize: 12; font.bold: true }
-                    Rectangle { Layout.fillWidth: true; height: 1; color: "#e8e8e8" }
+                    Rectangle { Layout.fillWidth: true; height: 1; color: "#e8e8e8"; Layout.bottomMargin: 2 }
 
                     // Children list
                     Flickable {
