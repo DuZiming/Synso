@@ -43,14 +43,24 @@ static constexpr auto qt_meta_stringdata_ZN9FileModelE = QtMocHelpers::stringDat
     "scopeJsonChanged",
     "queryChanged",
     "searchModeChanged",
+    "sortKeyChanged",
+    "sortDescChanged",
+    "searchSortKeyChanged",
+    "searchSortDescChanged",
     "detailData",
     "QVariant",
     "row",
     "role",
+    "reload",
+    "loadMore",
     "totalCount",
     "scopeJson",
     "query",
-    "searchMode"
+    "searchMode",
+    "sortKey",
+    "sortDesc",
+    "searchSortKey",
+    "searchSortDesc"
 );
 #else  // !QT_MOC_HAS_STRINGDATA
 #error "qtmochelpers.h not found or too old."
@@ -62,36 +72,52 @@ Q_CONSTINIT static const uint qt_meta_data_ZN9FileModelE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-       5,   14, // methods
-       4,   53, // properties
+      11,   14, // methods
+       8,   95, // properties
        0,    0, // enums/sets
        0,    0, // constructors
        0,       // flags
-       4,       // signalCount
+       8,       // signalCount
 
  // signals: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,   44,    2, 0x06,    5 /* Public */,
-       3,    0,   45,    2, 0x06,    6 /* Public */,
-       4,    0,   46,    2, 0x06,    7 /* Public */,
-       5,    0,   47,    2, 0x06,    8 /* Public */,
+       1,    0,   80,    2, 0x06,    9 /* Public */,
+       3,    0,   81,    2, 0x06,   10 /* Public */,
+       4,    0,   82,    2, 0x06,   11 /* Public */,
+       5,    0,   83,    2, 0x06,   12 /* Public */,
+       6,    0,   84,    2, 0x06,   13 /* Public */,
+       7,    0,   85,    2, 0x06,   14 /* Public */,
+       8,    0,   86,    2, 0x06,   15 /* Public */,
+       9,    0,   87,    2, 0x06,   16 /* Public */,
 
  // methods: name, argc, parameters, tag, flags, initial metatype offsets
-       6,    2,   48,    2, 0x02,    9 /* Public */,
+      10,    2,   88,    2, 0x02,   17 /* Public */,
+      14,    0,   93,    2, 0x02,   20 /* Public */,
+      15,    0,   94,    2, 0x02,   21 /* Public */,
 
  // signals: parameters
     QMetaType::Void,
     QMetaType::Void,
     QMetaType::Void,
     QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
+    QMetaType::Void,
 
  // methods: parameters
-    0x80000000 | 7, QMetaType::Int, QMetaType::QString,    8,    9,
+    0x80000000 | 11, QMetaType::Int, QMetaType::QString,   12,   13,
+    QMetaType::Void,
+    QMetaType::Void,
 
  // properties: name, type, flags, notifyId, revision
-      10, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      11, QMetaType::QString, 0x00015103, uint(1), 0,
-      12, QMetaType::QString, 0x00015103, uint(2), 0,
-      13, QMetaType::Bool, 0x00015001, uint(3), 0,
+      16, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      17, QMetaType::QString, 0x00015103, uint(1), 0,
+      18, QMetaType::QString, 0x00015103, uint(2), 0,
+      19, QMetaType::Bool, 0x00015001, uint(3), 0,
+      20, QMetaType::Int, 0x00015103, uint(4), 0,
+      21, QMetaType::Bool, 0x00015103, uint(5), 0,
+      22, QMetaType::Int, 0x00015103, uint(6), 0,
+      23, QMetaType::Bool, 0x00015103, uint(7), 0,
 
        0        // eod
 };
@@ -111,6 +137,14 @@ Q_CONSTINIT const QMetaObject FileModel::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<QString, std::true_type>,
         // property 'searchMode'
         QtPrivate::TypeAndForceComplete<bool, std::true_type>,
+        // property 'sortKey'
+        QtPrivate::TypeAndForceComplete<int, std::true_type>,
+        // property 'sortDesc'
+        QtPrivate::TypeAndForceComplete<bool, std::true_type>,
+        // property 'searchSortKey'
+        QtPrivate::TypeAndForceComplete<int, std::true_type>,
+        // property 'searchSortDesc'
+        QtPrivate::TypeAndForceComplete<bool, std::true_type>,
         // Q_OBJECT / Q_GADGET
         QtPrivate::TypeAndForceComplete<FileModel, std::true_type>,
         // method 'totalCountChanged'
@@ -121,10 +155,22 @@ Q_CONSTINIT const QMetaObject FileModel::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'searchModeChanged'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'sortKeyChanged'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'sortDescChanged'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'searchSortKeyChanged'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'searchSortDescChanged'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'detailData'
         QtPrivate::TypeAndForceComplete<QVariant, std::false_type>,
         QtPrivate::TypeAndForceComplete<int, std::false_type>,
-        QtPrivate::TypeAndForceComplete<const QString &, std::false_type>
+        QtPrivate::TypeAndForceComplete<const QString &, std::false_type>,
+        // method 'reload'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'loadMore'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>
     >,
     nullptr
 } };
@@ -138,8 +184,14 @@ void FileModel::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, v
         case 1: _t->scopeJsonChanged(); break;
         case 2: _t->queryChanged(); break;
         case 3: _t->searchModeChanged(); break;
-        case 4: { QVariant _r = _t->detailData((*reinterpret_cast< std::add_pointer_t<int>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])));
+        case 4: _t->sortKeyChanged(); break;
+        case 5: _t->sortDescChanged(); break;
+        case 6: _t->searchSortKeyChanged(); break;
+        case 7: _t->searchSortDescChanged(); break;
+        case 8: { QVariant _r = _t->detailData((*reinterpret_cast< std::add_pointer_t<int>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])));
             if (_a[0]) *reinterpret_cast< QVariant*>(_a[0]) = std::move(_r); }  break;
+        case 9: _t->reload(); break;
+        case 10: _t->loadMore(); break;
         default: ;
         }
     }
@@ -173,6 +225,34 @@ void FileModel::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, v
                 return;
             }
         }
+        {
+            using _q_method_type = void (FileModel::*)();
+            if (_q_method_type _q_method = &FileModel::sortKeyChanged; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 4;
+                return;
+            }
+        }
+        {
+            using _q_method_type = void (FileModel::*)();
+            if (_q_method_type _q_method = &FileModel::sortDescChanged; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 5;
+                return;
+            }
+        }
+        {
+            using _q_method_type = void (FileModel::*)();
+            if (_q_method_type _q_method = &FileModel::searchSortKeyChanged; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 6;
+                return;
+            }
+        }
+        {
+            using _q_method_type = void (FileModel::*)();
+            if (_q_method_type _q_method = &FileModel::searchSortDescChanged; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 7;
+                return;
+            }
+        }
     }
     if (_c == QMetaObject::ReadProperty) {
         void *_v = _a[0];
@@ -181,6 +261,10 @@ void FileModel::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, v
         case 1: *reinterpret_cast< QString*>(_v) = _t->scopeJson(); break;
         case 2: *reinterpret_cast< QString*>(_v) = _t->query(); break;
         case 3: *reinterpret_cast< bool*>(_v) = _t->searchMode(); break;
+        case 4: *reinterpret_cast< int*>(_v) = _t->sortKey(); break;
+        case 5: *reinterpret_cast< bool*>(_v) = _t->sortDesc(); break;
+        case 6: *reinterpret_cast< int*>(_v) = _t->searchSortKey(); break;
+        case 7: *reinterpret_cast< bool*>(_v) = _t->searchSortDesc(); break;
         default: break;
         }
     }
@@ -189,6 +273,10 @@ void FileModel::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, v
         switch (_id) {
         case 1: _t->setScopeJson(*reinterpret_cast< QString*>(_v)); break;
         case 2: _t->setQuery(*reinterpret_cast< QString*>(_v)); break;
+        case 4: _t->setSortKey(*reinterpret_cast< int*>(_v)); break;
+        case 5: _t->setSortDesc(*reinterpret_cast< bool*>(_v)); break;
+        case 6: _t->setSearchSortKey(*reinterpret_cast< int*>(_v)); break;
+        case 7: _t->setSearchSortDesc(*reinterpret_cast< bool*>(_v)); break;
         default: break;
         }
     }
@@ -213,20 +301,20 @@ int FileModel::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 5)
+        if (_id < 11)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 5;
+        _id -= 11;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 5)
+        if (_id < 11)
             *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
-        _id -= 5;
+        _id -= 11;
     }
     if (_c == QMetaObject::ReadProperty || _c == QMetaObject::WriteProperty
             || _c == QMetaObject::ResetProperty || _c == QMetaObject::BindableProperty
             || _c == QMetaObject::RegisterPropertyMetaType) {
         qt_static_metacall(this, _c, _id, _a);
-        _id -= 4;
+        _id -= 8;
     }
     return _id;
 }
@@ -253,5 +341,29 @@ void FileModel::queryChanged()
 void FileModel::searchModeChanged()
 {
     QMetaObject::activate(this, &staticMetaObject, 3, nullptr);
+}
+
+// SIGNAL 4
+void FileModel::sortKeyChanged()
+{
+    QMetaObject::activate(this, &staticMetaObject, 4, nullptr);
+}
+
+// SIGNAL 5
+void FileModel::sortDescChanged()
+{
+    QMetaObject::activate(this, &staticMetaObject, 5, nullptr);
+}
+
+// SIGNAL 6
+void FileModel::searchSortKeyChanged()
+{
+    QMetaObject::activate(this, &staticMetaObject, 6, nullptr);
+}
+
+// SIGNAL 7
+void FileModel::searchSortDescChanged()
+{
+    QMetaObject::activate(this, &staticMetaObject, 7, nullptr);
 }
 QT_WARNING_POP

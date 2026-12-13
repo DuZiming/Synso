@@ -43,7 +43,10 @@ pub fn ext_kind(ext: &str) -> ExtKind {
         "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "svg"
         | "heic" | "avif" | "jfif" => ExtKind::Image,
         "mp4" | "mov" | "mkv" | "avi" | "wmv" | "flv" | "webm" | "m4v" | "mpg"
-        | "mpeg" | "ts" | "mxf" | "3gp" => ExtKind::Video,
+        // 反馈轮20#2:.ts 不再算视频——桌面机上它压倒性多数是 TypeScript
+        // 源码(本机实测视频页被 1.7 万个 node_modules 的 .ts 淹没),
+        // 真正的 MPEG-TS 录像很少见,归入"全部文件"不丢。
+        | "mpeg" | "mxf" | "3gp" => ExtKind::Video,
         "wav" | "mp3" | "flac" | "aac" | "ogg" | "m4a" | "wma" | "aiff" | "opus"
         | "mid" => ExtKind::Audio,
         "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md"
@@ -68,10 +71,14 @@ pub enum BrowseScope {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub enum BrowseSortKey {
+    /// 不排序(反馈轮5#1):natural slot order, the index's own sequence.
+    None,
     Name,
     Path,
     Size,
     Mtime,
+    /// 创建时间(反馈轮17#2):系统资料库默认"最新创建在前"。
+    Ctime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -80,6 +87,39 @@ pub enum BrowseSortKey {
 pub struct BrowseSort {
     pub key: BrowseSortKey,
     pub desc: bool,
+}
+
+/// Parses a browse scope from its JSON spelling (the QML rail's
+/// `{"kind":"all"}` / `{"kind":"byType","value":{"t":"image"}}`);
+/// anything unparseable falls back to `All` (反馈轮5#4's scoped search
+/// entry point). Hand-rolled — `serde_json` is deliberately a
+/// dev-only dependency here (the FFI builds its JSON the same way).
+pub fn parse_scope(json: &str) -> BrowseScope {
+    let kind = json_str_value(json, "kind");
+    if kind.as_deref() == Some("byType") {
+        // "t" is the one-letter bucket key the rail emits.
+        if let Some(t) = json_str_value(json, "t") {
+            let bucket = match t.as_str() {
+                "image" => ExtKind::Image,
+                "video" => ExtKind::Video,
+                "audio" => ExtKind::Audio,
+                "doc" => ExtKind::Doc,
+                _ => ExtKind::Other,
+            };
+            return BrowseScope::ByType { t: bucket };
+        }
+    }
+    BrowseScope::All
+}
+
+/// `"key":"value"` extraction for the scope's flat string fields — the
+/// scope grammar has no nesting the quotes can't disambiguate.
+fn json_str_value(json: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\":\"");
+    let start = json.find(&needle)? + needle.len();
+    let rest = &json[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
 }
 
 /// One enumerated file. Mirrors [`crate::query::Hit`]'s field set minus
@@ -96,6 +136,8 @@ pub struct BrowseItem {
     pub size: u64,
     /// Unix-epoch seconds; 0 = unknown (same convention as `Hit.mtime`).
     pub mtime: i64,
+    /// 创建时间, Unix-epoch seconds; 0 = unknown(反馈轮17#2)。
+    pub ctime: i64,
     /// Lowercased extension without the dot; `None` when the name has none.
     pub ext: Option<String>,
 }
@@ -108,32 +150,43 @@ pub struct BrowsePage {
     pub total: u64,
 }
 
+/// Slot ∈ scope — the single predicate behind `build_sorted`, `total_of`
+/// and scoped search (反馈轮5#4: the search match set filters through the
+/// SAME bucket logic the browse views use).
+pub(crate) fn slot_in_scope(hot: &HotIndex, slot: usize, scope: &BrowseScope) -> bool {
+    match scope {
+        BrowseScope::All => true,
+        BrowseScope::ByType { t } => {
+            let ext_id = hot.ext_id(slot);
+            // ext id 0 = no extension → the Other bucket.
+            if ext_id == 0 {
+                matches!(t, ExtKind::Other)
+            } else {
+                ext_kind(hot.ext_of(ext_id)) == *t
+            }
+        }
+    }
+}
+
 /// Sorts the slots matching `scope` by `sort` (id as the deterministic
-/// tiebreaker). Pure function of the hot index's state.
+/// tiebreaker). Pure function of the hot index's state. `BrowseSortKey::None`
+/// skips the sort entirely — the natural slot sequence IS the result.
 pub(crate) fn build_sorted(hot: &HotIndex, scope: &BrowseScope, sort: &BrowseSort) -> Vec<u32> {
     let mut slots: Vec<u32> = (0..hot.slot_count() as u32)
         .filter(|&s| {
             let s = s as usize;
-            !hot.is_dir_entry(s)
-                && match scope {
-                    BrowseScope::All => true,
-                    BrowseScope::ByType { t } => {
-                        let ext_id = hot.ext_id(s);
-                        // ext id 0 = no extension → the Other bucket.
-                        if ext_id == 0 {
-                            matches!(t, ExtKind::Other)
-                        } else {
-                            ext_kind(hot.ext_of(ext_id)) == *t
-                        }
-                    }
-                }
+            !hot.is_dir_entry(s) && slot_in_scope(hot, s, scope)
         })
         .collect();
+    if matches!(sort.key, BrowseSortKey::None) {
+        return slots;
+    }
     slots.sort_unstable_by(|&a, &b| {
         let (a, b) = (a as usize, b as usize);
         let ord = match sort.key {
             BrowseSortKey::Size => hot.size(a).cmp(&hot.size(b)),
             BrowseSortKey::Mtime => hot.mtime(a).cmp(&hot.mtime(b)),
+            BrowseSortKey::Ctime => hot.ctime(a).cmp(&hot.ctime(b)),
             BrowseSortKey::Name => hot.name_lower(a).cmp(hot.name_lower(b)),
             // Tree order: dir row ids are assigned top-down by the walk
             // (parent before children), so (parent, name) approximates the
@@ -142,6 +195,8 @@ pub(crate) fn build_sorted(hot: &HotIndex, scope: &BrowseScope, sort: &BrowseSor
                 .parent_dir(a)
                 .cmp(&hot.parent_dir(b))
                 .then_with(|| hot.name_lower(a).cmp(hot.name_lower(b))),
+            // Unreachable: None returns before sorting.
+            BrowseSortKey::None => std::cmp::Ordering::Equal,
         };
         let ord = if sort.desc { ord.reverse() } else { ord };
         // Tiebreaker never flips with desc: the order within equal keys
@@ -161,18 +216,7 @@ pub(crate) fn total_of(hot: &HotIndex, scope: &BrowseScope) -> u64 {
         if hot.is_dir_entry(slot) {
             continue;
         }
-        let matches = match scope {
-            BrowseScope::All => true,
-            BrowseScope::ByType { t } => {
-                let ext_id = hot.ext_id(slot);
-                if ext_id == 0 {
-                    matches!(t, ExtKind::Other)
-                } else {
-                    ext_kind(hot.ext_of(ext_id)) == *t
-                }
-            }
-        };
-        if matches {
+        if slot_in_scope(hot, slot, scope) {
             total += 1;
         }
     }
@@ -200,6 +244,7 @@ pub(crate) fn page_from(
                 name: hot.name_original(s).to_string(),
                 size: hot.size(s),
                 mtime: hot.mtime(s),
+                ctime: hot.ctime(s),
                 ext: (ext_id != 0).then(|| hot.ext_of(ext_id).to_ascii_lowercase()),
             }
         })
@@ -341,6 +386,9 @@ mod tests {
         assert_eq!(ext_kind("png"), ExtKind::Image);
         assert_eq!(ext_kind(".PNG"), ExtKind::Image);
         assert_eq!(ext_kind("mkv"), ExtKind::Video);
+        // 反馈轮20#2:.ts = TypeScript 源码,不再当视频(真 MPEG-TS 归"全部")
+        assert_eq!(ext_kind("ts"), ExtKind::Other);
+        assert_eq!(ext_kind("TS"), ExtKind::Other);
         assert_eq!(ext_kind("WAV"), ExtKind::Audio);
         assert_eq!(ext_kind("pdf"), ExtKind::Doc);
         assert_eq!(ext_kind(""), ExtKind::Other);
@@ -394,6 +442,61 @@ mod tests {
         let mut ra = a.clone();
         ra.reverse();
         assert_eq!(ra, d);
+    }
+
+    /// 反馈轮5#1: 不排序 = 自然(slot id)顺序——文件按索引顺序原样输出,
+    /// 任何列都可以在三态(无/升/降)间切换。
+    #[test]
+    fn none_sort_keeps_natural_slot_order() {
+        let (_keep, hot) = fixture();
+        let sorted = build_sorted(&hot, &BrowseScope::All, &BrowseSort { key: BrowseSortKey::None, desc: false });
+        // Seed order: 海边日落_4K.mp4, 报告 v2.pdf, a%b_c.txt, 主视觉.png,
+        // opening_theme.wav, root_note.md — upsert assigns slots in order.
+        let names: Vec<&str> = sorted.iter().map(|&s| hot.name_original(s as usize)).collect();
+        assert_eq!(
+            names,
+            vec!["海边日落_4K.mp4", "报告 v2.pdf", "a%b_c.txt", "主视觉.png", "opening_theme.wav", "root_note.md"]
+        );
+        // desc must NOT flip the natural order (nothing to flip).
+        let sorted_desc = build_sorted(&hot, &BrowseScope::All, &BrowseSort { key: BrowseSortKey::None, desc: true });
+        assert_eq!(sorted, sorted_desc);
+    }
+
+    /// 反馈轮5#4: scoped search — the SAME scope predicate the browse
+    /// filter uses, applied to the query match set.
+    #[test]
+    fn scoped_search_filters_by_type_bucket() {
+        let (_keep, hot) = fixture();
+        let q = crate::query::parse_query("");
+        let all = crate::query::run_sorted(
+            &hot, &q, None, BrowseSortKey::Mtime, true, 0, 50, 1_700_030_000);
+        assert_eq!(all.total, 6);
+        let images = crate::query::run_sorted(
+            &hot, &q, Some(&BrowseScope::ByType { t: ExtKind::Image }),
+            BrowseSortKey::Mtime, true, 0, 50, 1_700_030_000);
+        assert_eq!(images.total, 1);
+        assert_eq!(images.hits[0].name, "主视觉.png");
+        let docs = crate::query::run_sorted(
+            &hot, &q, Some(&BrowseScope::ByType { t: ExtKind::Doc }),
+            BrowseSortKey::Mtime, true, 0, 50, 1_700_030_000);
+        assert_eq!(docs.total, 3, "pdf + txt + md");
+    }
+
+    /// 反馈轮8#2: search-time per-type counts — while a query is live the
+    /// rail badges describe the match set, not the whole library.
+    #[test]
+    fn search_counts_bucket_the_match_set() {
+        let (_keep, hot) = fixture();
+        // "报" hits 报告 v2.pdf only — 1 total, 1 doc.
+        let hit = crate::query::count_by_type(&hot, &crate::query::parse_query("报"));
+        assert_eq!(hit, [1, 0, 0, 0, 1]);
+        // Empty text = the whole library: 6 total, 1 image, 1 video,
+        // 1 audio, 3 docs (pdf + txt + md).
+        let all = crate::query::count_by_type(&hot, &crate::query::parse_query(""));
+        assert_eq!(all, [6, 1, 1, 1, 3]);
+        // An extension nothing carries → all zeros.
+        let none = crate::query::count_by_type(&hot, &crate::query::parse_query("ext:xyz"));
+        assert_eq!(none, [0, 0, 0, 0, 0]);
     }
 
     #[test]

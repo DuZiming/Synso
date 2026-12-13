@@ -13,6 +13,7 @@ fn main() {
         std::path::Path::new(&db),
         EngineOptions {
             volumes: Vec::new(),
+            inclusions: Vec::new(),
             exclusions: Vec::new(),
         },
     )

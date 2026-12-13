@@ -610,6 +610,10 @@ pub struct HotIndex {
     sizes: Vec<u64>,
     /// mtime in Unix-epoch seconds per slot.
     mtimes: Vec<i64>,
+    /// ctime (创建时间, Unix-epoch seconds) per slot. 反馈轮17#2:系统
+    /// 资料库默认按创建时间倒序——列随 mtime 同步维护(load/upsert/
+    /// remove 三处),+8B/slot。
+    ctimes: Vec<i64>,
     /// Interned extension id per slot (0 = no extension; i32 — the
     /// extensions table is tiny).
     ext_ids: Vec<i32>,
@@ -947,6 +951,7 @@ impl HotIndex {
         self.parents.push(parent32);
         self.sizes.push(rec.size);
         self.mtimes.push(rec.mtime);
+        self.ctimes.push(rec.ctime);
         self.ext_ids.push(ext32);
         self.is_dirs.push(rec.is_dir);
         Ok(())
@@ -1079,6 +1084,7 @@ impl HotIndex {
         self.logical_bytes[slot] = logical as u32;
         self.sizes[slot] = rec.size;
         self.mtimes[slot] = rec.mtime;
+        self.ctimes[slot] = rec.ctime;
         self.ext_ids[slot] = ext32;
         self.parents[slot] = parent32;
         let new_h = parent_name_hash(rec.parent, &rec.name);
@@ -1262,6 +1268,8 @@ impl HotIndex {
         self.sizes.pop();
         self.mtimes.swap(slot, last);
         self.mtimes.pop();
+        self.ctimes.swap(slot, last);
+        self.ctimes.pop();
         self.ext_ids.swap(slot, last);
         self.ext_ids.pop();
         self.is_dirs.swap(slot, last);
@@ -1611,13 +1619,14 @@ impl HotIndex {
         // Four arena-reference columns (lower/orig/pinyin full/init).
         let slot_refs_bytes = slots * 4 * std::mem::size_of::<StrRef>() as u64;
         // Scalar columns: logical_bytes, ids, parents, sizes, mtimes,
-        // ext_ids, is_dirs.
+        // ctimes, ext_ids, is_dirs.
         let slot_cols_bytes = slots
             * (std::mem::size_of::<u32>() // logical_bytes
                 + std::mem::size_of::<u32>() // ids (narrowed, Task 5)
                 + std::mem::size_of::<u32>() // parents (narrowed)
                 + std::mem::size_of::<u64>() // sizes
                 + std::mem::size_of::<i64>() // mtimes
+                + std::mem::size_of::<i64>() // ctimes (反馈轮17#2)
                 + std::mem::size_of::<i32>() // ext_ids (narrowed)
                 + std::mem::size_of::<bool>()) as u64; // is_dirs
         let slot_by_id_bytes = self.slot_by_id.len() as u64 * std::mem::size_of::<u32>() as u64;
@@ -1706,6 +1715,12 @@ impl HotIndex {
     #[inline]
     pub fn mtime(&self, slot: usize) -> i64 {
         self.mtimes[slot]
+    }
+
+    /// ctime(创建时间, Unix-epoch seconds)of `slot`(反馈轮17#2)。
+    #[inline]
+    pub fn ctime(&self, slot: usize) -> i64 {
+        self.ctimes[slot]
     }
 
     /// Interned extension id of `slot` (0 = no extension).

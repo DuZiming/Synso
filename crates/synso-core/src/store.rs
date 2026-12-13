@@ -53,8 +53,15 @@ const SCHEMA_V4_SQL: &str = "\
 CREATE TABLE heat(file_id INTEGER PRIMARY KEY, score INTEGER NOT NULL, at INTEGER NOT NULL);
 ";
 
+/// Schema of `user_version` 5(反馈轮17#3):`hash_full` 建索引——库内
+/// 哈希分组回退要按它取成员(`WHERE hash_full = ?`),无索引时 100 个组
+/// 就是 100 次全表扫(百万行库分钟级)。一次性建索引,取成员变点查。
+const SCHEMA_V5_SQL: &str = "\
+CREATE INDEX IF NOT EXISTS idx_files_hash_full ON files(hash_full);
+";
+
 /// Current schema version, stored in `PRAGMA user_version`.
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// One row's freshly computed hashes, together with the snapshot identity
 /// the write is guarded by (`mtime` AND `size` from the dedup snapshot the
@@ -404,14 +411,15 @@ impl Store {
     /// hash). One query over the files table — tens of ms at 1.8M rows.
     pub fn library_aggregates(
         &self,
-    ) -> Result<(u64, u64, u64, u64, u64)> {
+    ) -> Result<(u64, u64, u64, u64, u64, Option<i64>)> {
         let row = self.conn.query_row(
             "SELECT
                 (SELECT COUNT(*) FROM files WHERE is_dir = 0),
                 (SELECT COUNT(*) FROM files WHERE is_dir = 1),
                 (SELECT COALESCE(SUM(size), 0) FROM files WHERE is_dir = 0),
                 (SELECT COUNT(hash_first) FROM files WHERE is_dir = 0),
-                (SELECT COUNT(hash_full) FROM files WHERE is_dir = 0)",
+                (SELECT COUNT(hash_full) FROM files WHERE is_dir = 0),
+                (SELECT MAX(mtime) FROM files WHERE is_dir = 0)",
             [],
             |row| {
                 Ok((
@@ -420,6 +428,7 @@ impl Store {
                     row.get::<_, u64>(2)?,
                     row.get::<_, u64>(3)?,
                     row.get::<_, u64>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
                 ))
             },
         )?;
@@ -511,6 +520,56 @@ impl Store {
             .prepare("SELECT id, ext FROM extensions ORDER BY id")?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// 反馈轮17#3:按已存 `hash_full` 直接派生"内容相同"分组——重启后
+    /// 没有内存运行结果时,查重页不用重新分析就能显示历史哈希分组。
+    /// 返回 `(总组数, 第 offset 页的 (hash, size, 成员 id 列表))`,
+    /// 组序 = 浪费量 `size*(count-1)` 降序(与运行结果的展示序一致)。
+    /// hash_full 以 i64 位型存取(与 upsert 同一约定)。
+    pub fn hash_group_page(
+        &self,
+        offset: u32,
+        limit: u32,
+    ) -> Result<(u64, Vec<(u64, u64, Vec<FileId>)>)> {
+        let total: u64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM (
+                SELECT 1 FROM files
+                WHERE is_dir = 0 AND hash_full IS NOT NULL
+                GROUP BY hash_full HAVING COUNT(*) >= 2)",
+            [],
+            |row| row.get(0),
+        )?;
+        let mut stmt = self.conn.prepare(
+            "SELECT hash_full, MAX(size) AS s, COUNT(*) AS c FROM files
+             WHERE is_dir = 0 AND hash_full IS NOT NULL
+             GROUP BY hash_full HAVING COUNT(*) >= 2
+             ORDER BY s * (c - 1) DESC, hash_full
+             LIMIT ?2 OFFSET ?1",
+        )?;
+        let heads: Vec<(i64, u64)> = {
+            let rows = stmt.query_map(params![offset as i64, limit as i64], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, u64>(1)?))
+            })?;
+            rows.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        drop(stmt);
+        let mut members_stmt = self.conn.prepare(
+            "SELECT id FROM files
+             WHERE is_dir = 0 AND hash_full = ?1
+             ORDER BY id",
+        )?;
+        let mut groups = Vec::with_capacity(heads.len());
+        for (hash, size) in heads {
+            let ids: Vec<FileId> = {
+                let rows = members_stmt.query_map(params![hash], |row| {
+                    Ok(row.get::<_, FileId>(0)?)
+                })?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()?
+            };
+            groups.push((hash as u64, size, ids));
+        }
+        Ok((total, groups))
     }
 
     /// Upserts one `meta` value. Live consumers: the settings persistence
@@ -646,6 +705,10 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         // "no persisted heat yet", and the engine's first snapshot write
         // populates it (re-earning from zero is the pre-v4 behavior).
         tx.execute_batch(SCHEMA_V4_SQL)?;
+    }
+    if version < 5 {
+        // 反馈轮17#3:索引建在既有行上(SQLite 自管一次性构建)。
+        tx.execute_batch(SCHEMA_V5_SQL)?;
     }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;

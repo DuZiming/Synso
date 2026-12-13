@@ -29,7 +29,7 @@ sysinfo = { version = "0.36", default-features = false, features = ["disk"] }
 xxhash-rust = { version = "0.8", features = ["xxh64"] }
 # Win32_System_Threading: the dedup engine's Gentle-gear thread priority
 # (SetThreadPriority) — see engine.rs.
-windows = { version = "0.62", features = ["Win32_Storage_FileSystem", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }
 junction = "=2.0.0"
 tempfile = "=3.23.0"
 # Pinned (`=`): trash 5.2+ declares rust-version 1.85 (> the workspace's

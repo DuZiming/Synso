@@ -46,6 +46,9 @@ const BUSY_BACKOFF: Duration = Duration::from_millis(25);
 pub struct ScanOptions {
     pub roots: Vec<String>,
     pub exclusions: Vec<String>,
+    /// 反馈轮19#3:白名单(包含优先)——路径或任一段名命中即压过
+    /// 黑名单与云目录内置规则(回收站除外,永不放行)。
+    pub inclusions: Vec<String>,
 }
 
 /// Aggregate outcome of one full scan.
@@ -66,7 +69,7 @@ pub struct ScanStats {
 /// [`traversal_root`]) while exclusion matching and the `dirs` table keep
 /// the ordinary, non-verbatim spelling.
 pub fn scan(store: &mut Store, opts: &ScanOptions, progress: &dyn Fn(u64)) -> Result<ScanStats> {
-    let matcher = build_matcher(&opts.exclusions)?;
+    let matcher = build_matcher(&opts.exclusions, &opts.inclusions)?;
     let roots = effective_roots(&opts.roots);
     let mut stats = ScanStats::default();
     // (dir segments, record) pairs buffered from the walk; upserted on the
@@ -108,6 +111,11 @@ pub fn scan(store: &mut Store, opts: &ScanOptions, progress: &dyn Fn(u64)) -> Re
                     // Prune excluded subtrees and reparse points. Removing a
                     // directory here also stops jwalk from descending into
                     // it, which is what makes junction cycles impossible.
+                    // Prune excluded subtrees, reparse points and cloud
+                    // placeholders (反馈轮18#3:云盘占位不索引不下钻).
+                    // Removing a directory here also stops jwalk from
+                    // descending into it, which is what makes junction
+                    // cycles impossible.
                     children.retain(|child| match child {
                         // Keep read errors so the main loop can count them.
                         Err(_) => true,
@@ -116,6 +124,7 @@ pub fn scan(store: &mut Store, opts: &ScanOptions, progress: &dyn Fn(u64)) -> Re
                             !excluded(&matcher, &path, &walker_root)
                                 && !entry.file_type().is_symlink()
                                 && !has_reparse_attr(&path)
+                                && !has_cloud_placeholder_attr(&path)
                         }
                     });
                     // Prefetch metadata on the walker threads; the calling
@@ -245,7 +254,7 @@ pub(crate) fn scan_subtree(
     dir: &Path,
     dir_segments: &[String],
     root: &Path,
-    matcher: &GlobSet,
+    matcher: &ScanMatcher,
     stored: &mut dyn FnMut(&Store, &FileRecord),
     row_cap: usize,
 ) -> Result<ScanStats> {
@@ -268,9 +277,9 @@ pub(crate) fn scan_subtree(
             let matcher = matcher.clone();
             let root = root.to_path_buf();
             move |_depth, _path, _read_dir_state, children| {
-                // Same pruning as `scan`: excluded subtrees and reparse
-                // points never yield, which is what bounds the walk and
-                // keeps it out of junction cycles.
+                // Same pruning as `scan`: excluded subtrees, reparse points
+                // and cloud placeholders (反馈轮18#3) never yield, which is
+                // what bounds the walk and keeps it out of junction cycles.
                 children.retain(|child| match child {
                     // Keep read errors so the main loop can count them.
                     Err(_) => true,
@@ -279,6 +288,7 @@ pub(crate) fn scan_subtree(
                         !excluded(&matcher, &path, &root)
                             && !entry.file_type().is_symlink()
                             && !has_reparse_attr(&path)
+                            && !has_cloud_placeholder_attr(&path)
                     }
                 });
                 // Prefetch metadata on the walker threads; the calling
@@ -475,6 +485,15 @@ pub fn effective_roots(roots: &[String]) -> Vec<String> {
 /// `node_modules`.
 const RECYCLE_BIN_PATTERN: &str = "$Recycle.Bin";
 
+/// 反馈轮18#3:云同步盘目录名硬规则(与回收站同一机制、同一匹配方式——
+/// 裸段名、任意深度、大小写不敏感)。WPS 云盘(WPSDrive / WPS Cloud
+/// Files)、OneDrive、iCloudDrive 在 NTFS 上就是普通目录(2026-12-13 实测
+/// 用户机:属性 0x10,无重解析点、无云占位标记),属性过滤抓不到;
+/// 百度网盘等新版用云占位符的由 `has_reparse_attr` 的 RECALL 属性剪。
+/// 代价:任何同名目录都不入库——这些名字属于同步盘根目录约定,误伤面
+/// 可接受;用户真把本地工作目录起成这些名字属于极端情形。
+const CLOUD_DIR_PATTERNS: [&str; 4] = ["WPSDrive", "WPS Cloud Files", "OneDrive", "iCloudDrive"];
+
 /// Compiles the exclusion patterns plus the system-level
 /// [`RECYCLE_BIN_PATTERN`] hard rule. The user patterns keep their own
 /// semantics (case-insensitive on Windows, case-sensitive elsewhere);
@@ -482,7 +501,27 @@ const RECYCLE_BIN_PATTERN: &str = "$Recycle.Bin";
 /// (Task 8) compiles the same matcher so events under excluded paths —
 /// the recycle bin included, automatically — are ignored exactly like
 /// the scan prunes them.
-pub(crate) fn build_matcher(patterns: &[String]) -> Result<GlobSet> {
+/// 反馈轮19#3:扫描匹配器——黑名单(用户规则 + 云目录内置规则)、
+/// 白名单(包含优先)与回收站硬规则(永不放行)三合一。watcher 与
+/// 全量扫描共用,保证事件路径与扫描剪枝同一套语义。
+#[derive(Clone)]
+pub(crate) struct ScanMatcher {
+    /// 用户黑名单 + 云目录内置规则;白名单可压过。
+    black: GlobSet,
+    /// 用户白名单;命中即放行(回收站除外)。
+    white: GlobSet,
+    /// 回收站硬规则,白名单也不放行(那是已删除内容)。
+    recycle: GlobSet,
+}
+
+/// Compiles the exclusion patterns plus the system-level
+/// [`RECYCLE_BIN_PATTERN`] hard rule. The user patterns keep their own
+/// semantics (case-insensitive on Windows, case-sensitive elsewhere);
+/// the hard rule is always case-insensitive. `pub(crate)`: the watcher
+/// (Task 8) compiles the same matcher so events under excluded paths —
+/// the recycle bin included, automatically — are ignored exactly like
+/// the scan prunes them.
+pub(crate) fn build_matcher(patterns: &[String], whitelist: &[String]) -> Result<ScanMatcher> {
     let mut builder = GlobSet::builder();
     for pattern in patterns {
         let glob = GlobBuilder::new(pattern)
@@ -493,16 +532,46 @@ pub(crate) fn build_matcher(patterns: &[String]) -> Result<GlobSet> {
             })?;
         builder.add(glob);
     }
+    // 反馈轮18#3:云同步盘目录同样硬剪(见 CLOUD_DIR_PATTERNS 注释;
+    // 反馈轮19#3:白名单可压过——真想把 OneDrive 收进来的用户自己加白)。
+    for pattern in CLOUD_DIR_PATTERNS {
+        let cloud = GlobBuilder::new(pattern)
+            .case_insensitive(true)
+            .build()
+            .map_err(|err| {
+                SynsoError::InvalidPattern(format!("bad cloud-dir rule {pattern:?}: {err}"))
+            })?;
+        builder.add(cloud);
+    }
+    let black = builder
+        .build()
+        .map_err(|err| SynsoError::InvalidPattern(format!("bad exclusion patterns: {err}")))?;
     // Hard rule (Task 9): recycle-bin content never enters the index —
-    // scan or watcher reconcile, regardless of the caller's patterns.
-    let recycle = GlobBuilder::new(RECYCLE_BIN_PATTERN)
-        .case_insensitive(true)
+    // scan or watcher reconcile, regardless of the caller's patterns
+    // (and regardless of the whitelist).
+    let recycle = GlobSet::builder()
+        .add(
+            GlobBuilder::new(RECYCLE_BIN_PATTERN)
+                .case_insensitive(true)
+                .build()
+                .map_err(|err| SynsoError::InvalidPattern(format!("bad recycle-bin rule: {err}")))?,
+        )
         .build()
         .map_err(|err| SynsoError::InvalidPattern(format!("bad recycle-bin rule: {err}")))?;
-    builder.add(recycle);
-    builder
+    let mut white_builder = GlobSet::builder();
+    for pattern in whitelist {
+        let glob = GlobBuilder::new(pattern)
+            .case_insensitive(cfg!(windows))
+            .build()
+            .map_err(|err| {
+                SynsoError::InvalidPattern(format!("bad inclusion pattern {pattern:?}: {err}"))
+            })?;
+        white_builder.add(glob);
+    }
+    let white = white_builder
         .build()
-        .map_err(|err| SynsoError::InvalidPattern(format!("bad exclusion patterns: {err}")))
+        .map_err(|err| SynsoError::InvalidPattern(format!("bad inclusion patterns: {err}")))?;
+    Ok(ScanMatcher { black, white, recycle })
 }
 
 /// Exclusion test for one path: globset patterns are matched against the
@@ -512,26 +581,33 @@ pub(crate) fn build_matcher(patterns: &[String]) -> Result<GlobSet> {
 /// Both paths are reduced to their ordinary (non-verbatim) spelling first,
 /// since patterns are written against paths like `C:/...`, never `\\?\...`.
 ///
+/// 反馈轮19#3:白名单用同一套三路匹配(全路径/相对路径/段名),命中即
+/// 放行——黑名单与云目录内置规则都被压过;回收站除外,永不放行。
+///
 /// `pub(crate)`: the watcher (Task 8) applies the same test to event paths.
-pub(crate) fn excluded(matcher: &GlobSet, abs: &Path, root: &Path) -> bool {
-    if matcher.is_empty() {
-        return false;
-    }
+pub(crate) fn excluded(matcher: &ScanMatcher, abs: &Path, root: &Path) -> bool {
     let abs = strip_verbatim_prefix(abs);
     let root = strip_verbatim_prefix(root);
     let abs_str = abs.to_string_lossy().replace('\\', "/");
-    if matcher.is_match(&abs_str) {
-        return true;
-    }
-    let Ok(rel) = abs.strip_prefix(&root) else {
-        return false;
+    let rel = abs.strip_prefix(&root).ok();
+    let rel_str = rel
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    let hit = |set: &GlobSet| {
+        set.is_match(&abs_str)
+            || (!rel_str.is_empty() && set.is_match(&rel_str))
+            || rel.is_some_and(|rel| {
+                rel.components()
+                    .any(|segment| set.is_match(&*segment.as_os_str().to_string_lossy()))
+            })
     };
-    let rel_str = rel.to_string_lossy().replace('\\', "/");
-    if matcher.is_match(&rel_str) {
+    if hit(&matcher.recycle) {
         return true;
     }
-    rel.components()
-        .any(|segment| matcher.is_match(&*segment.as_os_str().to_string_lossy()))
+    if hit(&matcher.white) {
+        return false;
+    }
+    hit(&matcher.black)
 }
 
 /// The single `dirs`-table segment representing the scan root itself:
@@ -665,6 +741,32 @@ fn has_reparse_attr(path: &Path) -> bool {
     file_attributes(path).is_some_and(|attrs| attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0)
 }
 
+/// 反馈轮18#3:云占位属性——重解析点之外,还要剪云盘占位符
+/// (OneDrive/百度网盘新版等的 RECALL_ON_OPEN / RECALL_ON_DATA_ACCESS,
+/// 以及 HSM 的 OFFLINE)。占位目录会被整个剪掉(不下钻,也不入库);
+/// `GetFileAttributesW` 只读属性不触发下载,不会把云文件拉到本地。
+#[cfg(windows)]
+fn has_cloud_placeholder_attr(path: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    };
+
+    file_attributes(path).is_some_and(|attrs| {
+        attrs
+            & (FILE_ATTRIBUTE_RECALL_ON_OPEN.0
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0
+                | FILE_ATTRIBUTE_OFFLINE.0)
+            != 0
+    })
+}
+
+#[cfg(not(windows))]
+fn has_cloud_placeholder_attr(_path: &Path) -> bool {
+    // 非 Windows 无云占位概念(见 file_attributes 的替身)。
+    false
+}
+
 #[cfg(not(windows))]
 fn has_reparse_attr(_path: &Path) -> bool {
     // std's `is_symlink()` covers the only reparse mechanism here.
@@ -695,7 +797,7 @@ mod tests {
         // No user patterns — but `build_matcher` always appends the
         // `$Recycle.Bin` hard rule (Task 9), which this fixture (plain
         // `f*.txt` under `tree/`) never trips; the cap counts still hold.
-        let matcher = build_matcher(&[]).unwrap();
+        let matcher = build_matcher(&[], &[]).unwrap();
         let mut rows = 0usize;
         let mut stored = |_store: &Store, _rec: &FileRecord| rows += 1;
         let stats = scan_subtree(
@@ -739,6 +841,7 @@ mod tests {
         ScanOptions {
             roots: vec![root.to_string_lossy().into_owned()],
             exclusions: Vec::new(),
+            inclusions: Vec::new(),
         }
     }
 
@@ -892,6 +995,7 @@ mod tests {
         let opts = ScanOptions {
             roots: vec![root.to_string_lossy().into_owned()],
             exclusions: vec!["*.tmp".into(), "node_modules".into()],
+            inclusions: Vec::new(),
         };
         let stats = scan(&mut store, &opts, &|_| {}).unwrap();
 
@@ -918,6 +1022,70 @@ mod tests {
         assert!(names.contains(&"ok.rs"));
     }
 
+    /// 反馈轮18#3:云同步目录按名字硬排除。WPS 云盘(WPSDrive/WPS Cloud
+    /// Files)、OneDrive、iCloudDrive 在盘上是普通目录(实测无重解析/云
+    /// 占位属性),属性过滤抓不到,只能像回收站一样按段名匹配,任意深度
+    /// 剪枝。大小写不敏感(wpsdrive 也剪)。
+    #[test]
+    fn scan_skips_cloud_sync_dirs() {
+        let (tmp, db, mut store) = test_store();
+        let root = tmp.path().join("user");
+        for cloud in [
+            "WPSDrive",
+            "WPS Cloud Files",
+            "Onedrive",
+            "iCloudDrive",
+            "normal",
+        ] {
+            fs::create_dir_all(root.join(cloud).join("inner")).unwrap();
+            fs::write(root.join(cloud).join("inner").join("doc.txt"), b"c").unwrap();
+        }
+
+        let stats = scan(&mut store, &opts_for(&root), &|_| {}).unwrap();
+
+        assert_eq!(stats.files, 1, "only the normal/ subtree is indexed");
+        let rows = all_rows(&db);
+        let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        for cloud_dir in ["WPSDrive", "WPS Cloud Files", "Onedrive", "iCloudDrive"] {
+            assert!(
+                !names.contains(&cloud_dir),
+                "{cloud_dir} must be pruned like the recycle bin"
+            );
+        }
+        assert!(names.contains(&"normal"));
+        assert!(names.contains(&"doc.txt"));
+    }
+
+    /// 反馈轮19#3:白名单优先于黑名单(含云目录内置硬规则)——用户把
+    /// WPSDrive/OneDrive 等放进白名单,同名目录照常入库;回收站除外
+    /// (那是已删除内容,永远不收)。
+    #[test]
+    fn whitelist_overrides_blacklist_and_cloud_dirs() {
+        let (tmp, db, mut store) = test_store();
+        let root = tmp.path().join("user");
+        for d in ["WPSDrive", "blocked", "normal"] {
+            fs::create_dir_all(root.join(d).join("inner")).unwrap();
+            fs::write(root.join(d).join("inner").join("doc.txt"), b"c").unwrap();
+        }
+        fs::create_dir_all(root.join("$Recycle.Bin").join("S-1")).unwrap();
+        fs::write(root.join("$Recycle.Bin").join("S-1").join("gone.txt"), b"g").unwrap();
+
+        let opts = ScanOptions {
+            roots: vec![root.to_string_lossy().into_owned()],
+            exclusions: vec!["blocked".into()],
+            inclusions: vec!["WPSDrive".into()],
+        };
+        let stats = scan(&mut store, &opts, &|_| {}).unwrap();
+
+        assert_eq!(stats.files, 2, "WPSDrive + normal survive, blocked/$Recycle.Bin pruned");
+        let rows = all_rows(&db);
+        let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        assert!(names.contains(&"WPSDrive"), "whitelisted cloud dir is indexed");
+        assert!(names.contains(&"normal"));
+        assert!(!names.contains(&"blocked"), "user blacklist still prunes");
+        assert!(!names.contains(&"$Recycle.Bin"), "recycle bin is never whitelisted");
+    }
+
     /// The exclusion matcher must honor the HOST filesystem's casing rules:
     /// Windows (and its users) treat `FOO.TMP` and `foo.tmp` as the same
     /// name, so an exclusion written as `*.tmp` must prune `FOO.TMP` too;
@@ -934,6 +1102,7 @@ mod tests {
         let opts = ScanOptions {
             roots: vec![root.to_string_lossy().into_owned()],
             exclusions: vec!["*.tmp".into()],
+            inclusions: Vec::new(),
         };
         let stats = scan(&mut store, &opts, &|_| {}).unwrap();
 
@@ -1039,7 +1208,7 @@ mod tests {
     /// both. Same-ish names must stay exclusion-free.
     #[test]
     fn build_matcher_hard_rule_matches_recycle_bin_segments() {
-        let matcher = build_matcher(&[]).unwrap();
+        let matcher = build_matcher(&[], &[]).unwrap();
         let root = Path::new("C:/vol");
         for segment in ["$Recycle.Bin", "$recycle.bin", "$RECYCLE.BIN"] {
             let path = PathBuf::from(format!("C:/vol/{segment}/S-1-5/f.bin"));
