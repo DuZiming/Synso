@@ -43,7 +43,10 @@ pub fn ext_kind(ext: &str) -> ExtKind {
         "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "svg"
         | "heic" | "avif" | "jfif" => ExtKind::Image,
         "mp4" | "mov" | "mkv" | "avi" | "wmv" | "flv" | "webm" | "m4v" | "mpg"
-        | "mpeg" | "ts" | "mxf" | "3gp" => ExtKind::Video,
+        // 反馈轮20#2:.ts 不再算视频——桌面机上它压倒性多数是 TypeScript
+        // 源码(本机实测视频页被 1.7 万个 node_modules 的 .ts 淹没),
+        // 真正的 MPEG-TS 录像很少见,归入"全部文件"不丢。
+        | "mpeg" | "mxf" | "3gp" => ExtKind::Video,
         "wav" | "mp3" | "flac" | "aac" | "ogg" | "m4a" | "wma" | "aiff" | "opus"
         | "mid" => ExtKind::Audio,
         "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md"
@@ -383,6 +386,9 @@ mod tests {
         assert_eq!(ext_kind("png"), ExtKind::Image);
         assert_eq!(ext_kind(".PNG"), ExtKind::Image);
         assert_eq!(ext_kind("mkv"), ExtKind::Video);
+        // 反馈轮20#2:.ts = TypeScript 源码,不再当视频(真 MPEG-TS 归"全部")
+        assert_eq!(ext_kind("ts"), ExtKind::Other);
+        assert_eq!(ext_kind("TS"), ExtKind::Other);
         assert_eq!(ext_kind("WAV"), ExtKind::Audio);
         assert_eq!(ext_kind("pdf"), ExtKind::Doc);
         assert_eq!(ext_kind(""), ExtKind::Other);

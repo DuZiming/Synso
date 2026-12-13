@@ -115,6 +115,10 @@ int main(int argc, char* argv[]) {
         &app, []() { QCoreApplication::exit(1); },
         Qt::QueuedConnection);
 
+    // 反馈轮20#2:视频封面/悬停预览的出图提供者。必须在 load 之前注册
+    // (QML 一出现 image://vposter URL 就会来取);所有权转移给引擎。
+    engine.addImageProvider(QStringLiteral("vposter"), bridge.takeVposterProvider());
+
     engine.load(QUrl::fromLocalFile("qml/Main.qml"));
     if (engine.rootObjects().isEmpty()) {
         qWarning() << "Failed to load QML";

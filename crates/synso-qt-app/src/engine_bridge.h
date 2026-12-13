@@ -4,6 +4,7 @@
 #include <QList>
 #include <atomic>
 #include "synso_ffi.h"
+#include "video_preview.h"
 
 // EngineBridge: the single C++ wrapper over the Rust FFI.
 // Owns the engine handle; receives Rust events on a background thread
@@ -134,6 +135,16 @@ public:
     bool ensureMfEngine();
     void mfEvent(quint32 event, quintptr param1);
 
+    // 反馈轮20#2:视频瀑布流封面/悬停预览(MF SourceReader 拉帧,独立
+    // 工作线程,经 image://vposter 提供者出图)。requestPoster 每文件
+    // 每会话只解码一次;hoverStart 起播、hoverStop 收流。
+    Q_INVOKABLE void videoRequestPoster(qint64 id, const QString& path);
+    Q_INVOKABLE void videoHoverStart(qint64 id, const QString& path);
+    Q_INVOKABLE void videoHoverStop();
+    // main.cpp 注册用:engine.addImageProvider("vposter", …)
+    // 返回基类指针:QQmlEngine::addImageProvider 的形参类型,免拉 Quick 头
+    class QQmlImageProviderBase* takeVposterProvider();
+
 signals:
     void statsChanged();
     void scanFinished(qint64 files, qint64 dirs);
@@ -151,6 +162,9 @@ signals:
     void quickInvoke();
     /// 物理硬盘→分区映射就绪(异步 PowerShell 采集完成)。
     void diskMapReady();
+    /// 反馈轮20#2:一帧就绪(id + 是否悬停帧)——QML 换 image://vposter
+    /// URL 的版本号出图。
+    void videoFrameReady(qint64 id, bool hover);
 
 private:
     static void onRustEvent(int32_t type, const char* payload);
@@ -165,4 +179,7 @@ private:
     std::atomic<bool> m_statsBusy{false};
     // 反馈轮16#2:Media Foundation 引擎(懒建,Shutdown 后置空重建)
     IMFMediaEngine* m_mfEngine = nullptr;
+    // 反馈轮20#2:视频封面/预览(懒建,含工作线程与出图提供者)
+    class synso::VideoPreview* m_videoPreview = nullptr;
+    synso::VideoPreview* videoPreview();
 };

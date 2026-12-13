@@ -91,9 +91,35 @@ Rectangle {
     // 存纵横比(aspect = 高/宽)不存像素高——旧存高在窗口宽度变化、
     // 列宽摊算后全部过期,排布用的旧高和渲染的新高不一致 → 卡片重叠。
     readonly property bool imageMode: scopeIsImage()
+
+    // 反馈轮20#2:视频页也走瀑布流(封面=MF 取帧,悬停播预览),
+    // galleryMode = 图片或视频(共用瀑布流那一套布局/虚拟化/滚轮)。
+    function scopeIsVideo() {
+        try {
+            var s = JSON.parse(fileModel.scopeJson || '{"kind":"all"}');
+            return s.kind === "byType" && s.value && s.value.t === "video";
+        } catch (e) { return false; }
+    }
+    readonly property bool videoMode: scopeIsVideo()
+    readonly property bool galleryMode: imageMode || videoMode
+    // 视频封面未到时按 16:9 摆位(图片默认 1.25)
+    readonly property real wfDefAspect: videoMode ? 0.5625 : 1.25
+
+    // 反馈轮20#2:视频瀑布流状态——封面帧/悬停帧到货 bump 版本换图;
+    // wfHoverFileId 标记当前悬停卡,只有它的 URL 跟悬停帧版本走。
+    property int wfPosterVer: 0
+    property int wfFrameVer: 0
+    property int wfHoverFileId: -1
+    Connections {
+        target: bridge
+        function onVideoFrameReady(id, hover) {
+            if (hover) { if (id === root.wfHoverFileId) root.wfFrameVer++; }
+            else root.wfPosterVer++;
+        }
+    }
     readonly property real wfCardWidth: 220    // 固定卡片宽
     readonly property real wfGap: 12
-    readonly property real wfDefAspect: 1.25   // 未加载时的默认纵横比
+    // 未加载时的默认纵横比(见 galleryMode 处声明:视频 16:9 / 图片 1.25)
     property var wfAspects: ({})   // row -> 图片纵横比 h/w
     property var wfFailed: ({})    // 反馈轮18#4:row -> 图片加载失败(重排跳过不占位)
     property var wfPos: ({})       // row -> {x, y}
@@ -115,7 +141,7 @@ Rectangle {
     Timer {
         id: wfLayoutDebounce
         interval: 120
-        onTriggered: if (root.imageMode) root.wfRelayout()
+        onTriggered: if (root.galleryMode) root.wfRelayout()
     }
 
     // ── 反馈轮18#6:切页回来还原滚动位置 ──
@@ -137,7 +163,7 @@ Rectangle {
     }
     // 记一拍当前位置(不查 visible;隐藏前一瞬的收尾保存用它)
     function saveScrollSnapshot() {
-        var v = root.imageMode ? waterfall : listView;
+        var v = root.galleryMode ? waterfall : listView;
         if (v.contentHeight <= v.height + 8) return;   // 塌掉中的钳制不记
         savedScrollByScope[liveScrollKey] = v.contentY;
     }
@@ -153,7 +179,7 @@ Rectangle {
         property real targetY: 0
         property int ticks: 0
         onTriggered: {
-            var v = root.imageMode ? waterfall : listView;
+            var v = root.galleryMode ? waterfall : listView;
             ticks++;
             if (v.moving) return;                    // 拖拽中不还,等手松
             if (targetY <= 0 || v.contentHeight >= targetY + v.height) {
@@ -185,6 +211,9 @@ Rectangle {
         } else {
             // 隐藏时最后一记兜底(此时委托还没拆,contentY 仍是真值)
             saveScrollSnapshot()
+            // 反馈轮20#2:页面藏起=委托全拆,悬停预览显式收流
+            wfHoverFileId = -1;
+            if (videoMode) bridge.videoHoverStop();
         }
     }
 
@@ -228,12 +257,12 @@ Rectangle {
     // 反馈轮19#2:不再手动 contentY=0——那一下会经 onContentYChanged
     // 把"换键后"的旧高度闸门骗过、用 0 冲掉刚记住的位置;滚动位置
     // 全权交给还原驱动(没有记忆时它落在 0,等效于从顶开始)。
-    onImageModeChanged: if (imageMode) wfRelayout()
-    onWidthChanged: if (imageMode) wfRelayout()
+    onGalleryModeChanged: if (galleryMode) wfRelayout()
+    onWidthChanged: if (galleryMode) wfRelayout()
     Connections {
         target: fileModel
-        function onRowsInserted() { if (root.imageMode) root.wfRelayout() }
-        function onTotalCountChanged() { if (root.imageMode) root.wfRelayout() }
+        function onRowsInserted() { if (root.galleryMode) root.wfRelayout() }
+        function onTotalCountChanged() { if (root.galleryMode) root.wfRelayout() }
         // 反馈轮19#2:任何会触发 reload 的键先变——信号在 reload() 之前
         // 发,此刻 contentY 还是旧页面的真值,先把旧位置记走再换键。
         function onScopeJsonChanged() { root.saveScrollSnapshot(); root.liveScrollKey = root.scrollKey() }
@@ -247,9 +276,13 @@ Rectangle {
             root.wfAspects = {};
             root.wfFailed = {};
             root.wfPos = {};
-            if (root.imageMode) root.wfRelayout();
+            if (root.galleryMode) root.wfRelayout();
             // 反馈轮19#2:换类别/换页回来,滚回各自记下的位置
             root.beginScrollRestore();
+            // 反馈轮20#2:模型重置会拆掉全部委托(悬停事件随之丢失),
+            // 预览流必须显式收掉,不然工作线程白解码到天荒地老
+            root.wfHoverFileId = -1;
+            if (root.videoMode) bridge.videoHoverStop();
         }
     }
 
@@ -334,7 +367,7 @@ Rectangle {
             color: "#edf1f6"
             border.color: "#dbe2ec"
             border.width: 1
-            visible: !root.imageMode
+            visible: !root.galleryMode
 
             RowLayout {
                 anchors.fill: parent
@@ -477,7 +510,7 @@ Rectangle {
         // wrapper 自身按模式显隐——ColumnLayout 跳过不可见子项,两个
         // wrapper(表格/瀑布流)才不会各占半格。
         Item {
-            visible: !root.imageMode
+            visible: !root.galleryMode
             Layout.fillWidth: true
             Layout.fillHeight: true
 
@@ -489,7 +522,7 @@ Rectangle {
                 model: fileModel
                 currentIndex: -1  // 反馈轮3#3:默认不选,详情栏不出现
                 boundsBehavior: Flickable.StopAtBounds
-                visible: !root.imageMode
+                visible: !root.galleryMode
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 onContentYChanged: {
@@ -640,7 +673,7 @@ Rectangle {
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.NoButton
-                visible: !root.imageMode
+                visible: !root.galleryMode
                 onWheel: function(wheel) {
                     wheel.accepted = true
                     var maxy = Math.max(0, listView.contentHeight - listView.height)
@@ -657,13 +690,13 @@ Rectangle {
         // (Flickable 内置滚轮处理先吃事件,WheelHandler 收不到),一格 ×3。
         // wrapper 按模式显隐(见上方表格 wrapper 注释)。
         Item {
-            visible: root.imageMode
+            visible: root.galleryMode
             Layout.fillWidth: true
             Layout.fillHeight: true
 
             Flickable {
                 id: waterfall
-                visible: root.imageMode
+                visible: root.galleryMode
                 anchors.fill: parent
                 clip: true
                 contentHeight: wfContent.height
@@ -698,7 +731,11 @@ Rectangle {
                         id: wfCell
                         // 反馈轮14#1:没有位置的行不显示(布局未跑时禁止
                         // 全部堆在 (0,0) 顶出一张的假象)。
-                        visible: root.wfPos[index] !== undefined
+                        // 反馈轮20#1:必须锚 wfPosVersion——wfPos[i] 是
+                        // var 键写,不通知;解码失败的行被 relayout 置
+                        // undefined 后 visible 不重估,卡片塌到 (0,0)
+                        // 露着加载圈叠在正常卡片上(幽灵卡根因)。
+                        visible: { root.wfPosVersion; root.wfPos[index] !== undefined }
                         // 重排动画(反馈轮13#1):窗口变宽/新图定高时
                         // 卡片滑到新位置,而不是瞬跳。
                         // 反馈轮17#1:滚动进行中禁用——重排的位移动画和
@@ -729,6 +766,34 @@ Rectangle {
                         }
                         property string imgSource: path
                             ? ("file:///" + String(path).replace(/\\/g, "/")) : ""
+
+                        // 反馈轮20#2:视频卡的文件 id / 路径 / 悬停态
+                        // (封面与预览帧都按 id 走 image://vposter)
+                        readonly property int cardFileId: typeof fileId !== "undefined" ? fileId : -1
+                        readonly property string cardPath: path || ""
+                        property bool hovering: false
+                        // 停留 600ms 才起播预览(路过扫过不打扰)
+                        Timer {
+                            id: wfHoverArm
+                            interval: 600
+                            onTriggered: {
+                                if (root.videoMode && wfCell.hovering) {
+                                    root.wfHoverFileId = wfCell.cardFileId;
+                                    bridge.videoHoverStart(wfCell.cardFileId,
+                                                           wfCell.cardPath);
+                                }
+                            }
+                        }
+                        // 卡滚出近视口(卸载内容)时同样要收预览——委托拆掉
+                        // 不会有 mouse-leave 事件,不收就一直白解码
+                        onNearViewChanged: {
+                            if (!nearView && root.videoMode && hovering) {
+                                hovering = false;
+                                if (root.wfHoverFileId === cardFileId)
+                                    root.wfHoverFileId = -1;
+                                bridge.videoHoverStop();
+                            }
+                        }
 
                         // 卡片完整内容(阴影 + 本体 + 交互),由下方 Loader
                         // 按需实例化。声明在委托 Item 里(资源子对象,不会
@@ -779,9 +844,22 @@ Rectangle {
                                         // 反馈轮17#1:开 Qt 像素图缓存——回滚再滚
                                         // 不重解码(sourceSize 已限宽,单图缓存
                                         // 代价是 220px 缩略,不是原图)。
-                                        cache: true
+                                        // 反馈轮20#2:视频帧走提供者、URL 带版本
+                                        // 号每帧都变,缓存必须关(330 帧≈百MB)。
+                                        cache: !root.videoMode
                                         sourceSize.width: Math.round(root.wfCardWidth)
-                                        source: wfCell.imgSource
+                                        // 反馈轮20#2:视频卡读 image://vposter
+                                        // (p<id>=封面 / h<id>=悬停帧,尾段版本
+                                        // 号变了 QML 才会重新取图)。
+                                        source: {
+                                            if (!root.videoMode) return wfCell.imgSource;
+                                            var live = wfCell.hovering
+                                                     && root.wfHoverFileId === wfCell.cardFileId;
+                                            return "image://vposter/"
+                                                 + (live ? "h" : "p") + wfCell.cardFileId
+                                                 + "/" + (live ? root.wfFrameVer
+                                                               : root.wfPosterVer);
+                                        }
                                         onStatusChanged: {
                                             if (status === Image.Ready && implicitWidth > 0) {
                                                 // 反馈轮15#2:只存纵横比,高度由
@@ -797,16 +875,34 @@ Rectangle {
                                                     // 逐图全表重排是滚动卡顿主源
                                                     wfLayoutDebounce.restart();
                                                 }
-                                            } else if (status === Image.Error) {
+                                            } else if (status === Image.Error && !root.videoMode) {
                                                 // 反馈轮18#4:解码失败(文件已删/
                                                 // 伪图片扩展名)不再留 × 占位卡——
                                                 // 标记后防抖重排,整卡从流里消失,
                                                 // 索引等下次扫描自愈。
+                                                // (视频帧由提供者兜底,不会 Error)
                                                 if (!root.wfFailed[index]) {
                                                     root.wfFailed[index] = true;
                                                     wfLayoutDebounce.restart();
                                                 }
                                             }
+                                        }
+                                    }
+
+                                    // 反馈轮20#2:视频卡右下角播放角标
+                                    Rectangle {
+                                        visible: root.videoMode
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: 8
+                                        width: 30; height: 30; radius: 15
+                                        color: wfMa.containsMouse ? "#e05a3a" : "#c022303c"
+                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "▶"
+                                            font.pixelSize: 11
+                                            color: "#ffffff"
                                         }
                                     }
 
@@ -830,6 +926,19 @@ Rectangle {
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: listView.currentIndex = index
+                                    // 反馈轮20#2:视频卡悬停起播/移开收流
+                                    onContainsMouseChanged: {
+                                        if (!root.videoMode) return;
+                                        wfCell.hovering = containsMouse;
+                                        if (containsMouse) {
+                                            wfHoverArm.restart();
+                                        } else {
+                                            wfHoverArm.stop();
+                                            if (root.wfHoverFileId === wfCell.cardFileId)
+                                                root.wfHoverFileId = -1;
+                                            bridge.videoHoverStop();
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -838,6 +947,10 @@ Rectangle {
                             anchors.fill: parent
                             active: wfCell.visible && wfCell.nearView
                             sourceComponent: wfCardComponent
+                            // 反馈轮20#2:视频卡进视口即取封面(C++ 侧按
+                            // 文件 id 去重,每会话每文件只解码一次)
+                            onLoaded: if (root.videoMode)
+                                bridge.videoRequestPoster(wfCell.cardFileId, wfCell.cardPath)
                         }
                     }
                 }
@@ -849,7 +962,7 @@ Rectangle {
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.NoButton
-                visible: root.imageMode
+                visible: root.galleryMode
                 onWheel: function(wheel) {
                     wheel.accepted = true
                     var maxy = Math.max(0, waterfall.contentHeight - waterfall.height)

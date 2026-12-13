@@ -13,6 +13,7 @@
 #include <QQuickWindow>
 #include <QDebug>
 #include <QtConcurrent/QtConcurrent>
+#include <QQuickImageProvider>
 #ifdef Q_OS_WIN
 #include <windows.h>
 // 反馈轮16#2:音频解码层。MCI 只认 waveaudio/mpegvideo 设备,ogg/m4a/
@@ -180,6 +181,34 @@ void EngineBridge::mfEvent(quint32 event, quintptr param1) {
                    << "on" << m_audioPath;
         if (!m_audioPath.isEmpty()) emit audioPlayFailed(m_audioPath);
     }
+}
+
+// ── 反馈轮20#2:视频瀑布流封面/悬停预览 ──
+// 懒建(首次要封面时);帧经 synso::VideoPreview 的工作线程解码,信号
+// 排队回 GUI 线程,出图走 image://vposter 提供者(main.cpp 注册)。
+synso::VideoPreview* EngineBridge::videoPreview() {
+    if (!m_videoPreview) {
+        m_videoPreview = new synso::VideoPreview(this);
+        connect(m_videoPreview, &synso::VideoPreview::frameReady,
+                this, &EngineBridge::videoFrameReady);
+    }
+    return m_videoPreview;
+}
+
+void EngineBridge::videoRequestPoster(qint64 id, const QString& path) {
+    videoPreview()->requestPoster(id, path);
+}
+
+void EngineBridge::videoHoverStart(qint64 id, const QString& path) {
+    videoPreview()->hoverStart(id, path);
+}
+
+void EngineBridge::videoHoverStop() {
+    if (m_videoPreview) m_videoPreview->hoverStop();
+}
+
+QQmlImageProviderBase* EngineBridge::takeVposterProvider() {
+    return videoPreview()->takeProvider();
 }
 
 static EngineBridge* s_instance = nullptr;
