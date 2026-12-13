@@ -24,13 +24,15 @@ Rectangle {
 
     function updateDetail() {
         if (selectedRow < 0 || !fileModel) {
-            dName = ""; dPath = ""; dSize = ""; dTime = ""; dDir = "";
+            dName = ""; dPath = ""; dSize = ""; dTime = ""; dCtime = ""; dDir = "";
             return;
         }
         dName = fileModel.detailData(selectedRow, "name").toString();
         dPath = fileModel.detailData(selectedRow, "path").toString();
         dSize = fileModel.detailData(selectedRow, "sizeText").toString();
         dTime = fileModel.detailData(selectedRow, "mtimeText").toString();
+        // 反馈轮17#2:详情栏补创建时间
+        dCtime = fileModel.detailData(selectedRow, "ctimeText").toString();
         dDir = fileModel.detailData(selectedRow, "dirPath").toString();
     }
 
@@ -38,6 +40,7 @@ Rectangle {
     property string dPath: ""
     property string dSize: ""
     property string dTime: ""
+    property string dCtime: ""
     property string dDir: ""
 
     // ── Content ──
@@ -134,6 +137,9 @@ Rectangle {
                     text: dPath; font.pixelSize: 10; color: "#59626d"
                     wrapMode: Text.WrapAnywhere; Layout.maximumWidth: 140
                 }
+
+                Text { text: "创建时间"; font.pixelSize: 11; color: "#8b95a0" }
+                Text { text: dCtime; font.pixelSize: 11; color: "#2b323c" }
 
                 Text { text: "修改时间"; font.pixelSize: 11; color: "#8b95a0" }
                 Text { text: dTime; font.pixelSize: 11; color: "#2b323c" }

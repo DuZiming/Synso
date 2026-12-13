@@ -49,6 +49,7 @@ pub struct SynsoFileItem {
     pub dir_path: *mut c_char,
     pub size: i64,
     pub mtime: i64,
+    pub ctime: i64,
 }
 
 #[repr(C)]
@@ -140,6 +141,7 @@ pub extern "C" fn synso_browse(
         1 => BrowseSortKey::Path,
         2 => BrowseSortKey::Size,
         3 => BrowseSortKey::Mtime,
+        4 => BrowseSortKey::Ctime, // 创建时间(反馈轮17#2)
         _ => BrowseSortKey::Path,
     };
     let sort = BrowseSort {
@@ -170,6 +172,7 @@ pub extern "C" fn synso_browse(
                 dir_path: CString::new(dir).unwrap_or_default().into_raw(),
                 size: it.size as i64,
                 mtime: it.mtime,
+                ctime: it.ctime,
             }
         })
         .collect();
@@ -252,12 +255,13 @@ pub extern "C" fn synso_search(
             .to_string()
     };
 
-    let result = if sort_key >= 0 && sort_key <= 3 {
+    let result = if sort_key >= 0 && sort_key <= 4 {
         let key = match sort_key {
             0 => synso_core::BrowseSortKey::Name,
             1 => synso_core::BrowseSortKey::Path,
             2 => synso_core::BrowseSortKey::Size,
-            _ => synso_core::BrowseSortKey::Mtime,
+            3 => synso_core::BrowseSortKey::Mtime,
+            _ => synso_core::BrowseSortKey::Ctime,
         };
         handle.engine.search_sorted_scoped(
             query_str,
@@ -289,6 +293,7 @@ pub extern "C" fn synso_search(
                 dir_path: CString::new(dir).unwrap_or_default().into_raw(),
                 size: h.size as i64,
                 mtime: h.mtime,
+                ctime: h.ctime,
             }
         })
         .collect();
@@ -497,7 +502,9 @@ fn size_node_to_json(node: &synso_core::SizeNode) -> String {
 fn dedup_group_json_head(hash: Option<u64>, name: Option<&str>, wasted: u64, size: Option<u64>) -> String {
     let mut s = String::from("{");
     if let Some(h) = hash {
-        s.push_str(&format!("\"hash\":{h},"));
+        // 反馈轮17#3:哈希改 16 位十六进制字符串——u64 当数字发,
+        // JSON 到 C++ 的 qint64 会溢出归零(页面上大片 "#0")。
+        s.push_str(&format!("\"hash\":\"{h:016x}\","));
     }
     if let Some(n) = name {
         s.push_str(&format!("\"name\":\"{}\",", escape_json(n)));

@@ -22,6 +22,7 @@ DedupModel::DedupModel(QObject* parent) : QAbstractListModel(parent) {
 void DedupModel::setDedupType(int type) {
     if (m_dedupType == type) return;
     m_dedupType = type;
+    m_retriedEmptyLoad = false;   // 换类型重新允许空态补拉
     emit dedupTypeChanged();
     reload();
 }
@@ -81,7 +82,10 @@ void DedupModel::parseJson(const QByteArray& json) {
                             : size * (count > 0 ? count - 1 : 0);
 
         Group grp;
+        // 反馈轮17#3:内容组哈希现在是 16 位十六进制串(u64 当数字
+        // 发会在 qint64 溢出成 0,页面全是 "#0")。
         grp.hash = go["hash"].toInteger();
+        grp.hashText = go["hash"].toString();
         grp.name = go["name"].toString();
         grp.sizeText = size > 0 ? fmtBytes(size) : QString();
         grp.memberCount = count;
@@ -91,6 +95,14 @@ void DedupModel::parseJson(const QByteArray& json) {
     }
     endResetModel();
     emit totalCountChanged();
+
+    // 反馈轮17#3:库内哈希回退在热索引未暖时"有总数、没成员"(成员
+    // 要热索引物化路径)。落地后若空,2.5s 补一拉——引擎这时基本暖
+    // 了。只补一次,不给空库(总数 0)留自旋。
+    if (m_total > 0 && m_groups.isEmpty() && !m_retriedEmptyLoad) {
+        m_retriedEmptyLoad = true;
+        QTimer::singleShot(2500, this, &DedupModel::reload);
+    }
 }
 
 int DedupModel::rowCount(const QModelIndex& parent) const {
@@ -104,7 +116,8 @@ QVariant DedupModel::data(const QModelIndex& index, int role) const {
 
     switch (role) {
     case GroupHashRole:
-        return QString::number(g.hash, 16);
+        // 反馈轮17#3:优先用 FFI 给的十六进制串
+        return g.hashText.isEmpty() ? QString::number(g.hash, 16) : g.hashText;
     case GroupNameRole:
         return g.name;
     case GroupSizeTextRole:

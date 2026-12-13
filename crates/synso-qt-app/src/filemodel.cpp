@@ -137,6 +137,7 @@ void FileModel::fetchPage(int offset, int limit) const {
             QString::fromUtf8(it.dir_path),
             it.size,
             it.mtime,
+            it.ctime,
         });
     }
 
@@ -178,6 +179,11 @@ QVariant FileModel::data(const QModelIndex& index, int role) const {
         if (cr.mtime <= 0) return "—";
         return QDateTime::fromSecsSinceEpoch(cr.mtime).toString("yyyy-MM-dd");
     }
+    case CtimeTextRole: {
+        // 反馈轮17#2:创建时间列(系统资料库默认按它倒序)
+        if (cr.ctime <= 0) return "—";
+        return QDateTime::fromSecsSinceEpoch(cr.ctime).toString("yyyy-MM-dd");
+    }
     case IdRole:
         return cr.id;
     }
@@ -207,6 +213,11 @@ QVariant FileModel::detailData(int row, const QString& role) {
         if (cr.mtime <= 0) return "—";
         return QDateTime::fromSecsSinceEpoch(cr.mtime).toString("yyyy-MM-dd hh:mm");
     }
+    if (role == "ctimeText") {
+        // 反馈轮17#2:详情栏补创建时间
+        if (cr.ctime <= 0) return "—";
+        return QDateTime::fromSecsSinceEpoch(cr.ctime).toString("yyyy-MM-dd hh:mm");
+    }
     if (role == "dirPath") return cr.dirPath;
     return {};
 }
@@ -217,6 +228,7 @@ QHash<int, QByteArray> FileModel::roleNames() const {
         {PathRole, "path"},
         {SizeTextRole, "sizeText"},
         {MtimeTextRole, "mtimeText"},
+        {CtimeTextRole, "ctimeText"},
         {IdRole, "fileId"},
     };
 }

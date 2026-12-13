@@ -79,6 +79,7 @@ signals:
 private:
     struct Group {
         qint64 hash;
+        QString hashText;   // 反馈轮17#3:FFI 的 16 位十六进制串(内容组)
         QString name;       // same-name group key; empty for content groups
         QString sizeText;
         int memberCount;
@@ -96,5 +97,6 @@ private:
     int m_reloadGeneration = 0;        // GUI-thread-only counters
     bool m_reloadInFlight = false;
     bool m_reloadPending = false;
+    bool m_retriedEmptyLoad = false;   // 反馈轮17#3:空态补拉只跑一次
     int m_checkVersion = 0;            // 反馈轮14#7:批量勾选视觉同步
 };

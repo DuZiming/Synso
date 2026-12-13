@@ -104,6 +104,18 @@ Rectangle {
     // 版本号是老套路(同 wfPosVersion):wfCardH 先读它,height 绑定
     // 依赖它,图量出真实比例后 bump 一次,高度与排布立刻跟着变。
     property int wfSizeVersion: 0
+    // 反馈轮17#1:滚动跟手三件套——
+    // ① 每张图 Ready 不再立刻全表重排(几千行 O(n)×每图一次,滚动中
+    //    就是持续的整表重算+全卡动画):改 120ms 防抖,一撮图合并成
+    //    一次重排;② nearView 不再直读 contentY(逐帧全委托重估),
+    //    改读量化视口带 wfViewBand,滚动中只有跨带才重估;
+    // ③ 重排位移动画在滚动进行中禁用(卡片钉住,松手后才滑入)。
+    property int wfViewBand: 0
+    Timer {
+        id: wfLayoutDebounce
+        interval: 120
+        onTriggered: if (root.imageMode) root.wfRelayout()
+    }
 
     function wfCardH(rowIdx) {
         wfSizeVersion;  // 依赖锚点:内容变了 bump 它,调用方绑定才重算
@@ -151,9 +163,10 @@ Rectangle {
         }
     }
 
-    // 反馈轮5#2:可调列宽(大小/修改时间两列,名称列吃剩余宽度)
+    // 反馈轮5#2:可调列宽(创建/修改时间/大小三列,名称列吃剩余宽度)
     property real sizeColWidth: 78
     property real mtimeColWidth: 104
+    property real ctimeColWidth: 104
 
     // 反馈轮4#3:启动竞态兜底——若引擎 filesChanged 在列表就绪前错过,
     // 列表会一直空白;延迟两次重拉(引擎慢启动/首开 DB 忙时覆盖)。
@@ -345,6 +358,12 @@ Rectangle {
 
                 SortHeader { label: "文件名"; key: 0; Layout.fillWidth: true }
                 SortHeader {
+                    // 反馈轮17#2:创建时间列(默认按它倒序,看"哪些最新")
+                    label: "创建时间"; key: 4
+                    colWidth: root.ctimeColWidth
+                    onWidthDragged: root.ctimeColWidth = Math.max(84, root.ctimeColWidth - dx)
+                }
+                SortHeader {
                     label: "修改时间"; key: 3
                     colWidth: root.mtimeColWidth
                     onWidthDragged: root.mtimeColWidth = Math.max(84, root.mtimeColWidth - dx)
@@ -485,6 +504,14 @@ Rectangle {
                     }
                     // 反馈轮8#6:列分隔线,与表头分隔对齐
                     Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.topMargin: 5; Layout.bottomMargin: 5; color: "#e4e9f0" }
+                    // 反馈轮17#2:创建时间列(默认排序列)
+                    Text {
+                        text: ctimeText || ""
+                        font.pixelSize: 11; color: "#59626d"
+                        font.features: ({ "tnum": 1 })
+                        Layout.preferredWidth: root.ctimeColWidth - 13
+                    }
+                    Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; Layout.topMargin: 5; Layout.bottomMargin: 5; color: "#e4e9f0" }
                     // 反馈轮9#9:列序 修改时间在前、内容左对齐
                     Text {
                         text: mtimeText || ""
@@ -518,6 +545,9 @@ Rectangle {
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             onContentYChanged: {
+                // 反馈轮17#1:量化视口带(每 256px 一档)——nearView 的
+                // 重估从逐帧降到跨档;±800 余量远大于档宽,不会漏载。
+                root.wfViewBand = Math.floor(contentY / 256);
                 // 反馈轮15#3:图片页预载边加大(图片解码贵,提前两屏拉行)
                 if (contentY + height > contentHeight - 600) {
                     fileModel.loadMore();
@@ -543,14 +573,16 @@ Rectangle {
                         visible: root.wfPos[index] !== undefined
                         // 重排动画(反馈轮13#1):窗口变宽/新图定高时
                         // 卡片滑到新位置,而不是瞬跳。
+                        // 反馈轮17#1:滚动进行中禁用——重排的位移动画和
+                        // 手指较劲,就是"不跟手"的来源之一;松手后恢复。
                         x: { root.wfPosVersion; var p = root.wfPos[index]; return p ? p.x : 0 }
                         y: { root.wfPosVersion; var p = root.wfPos[index]; return p ? p.y : 0 }
                         // 反馈轮15#1:宽度固定;高度 = 宽 × 纵横比(绑定随
                         // wfAspects 变化,排布与渲染永远同一份高度 → 不重叠)
                         width: root.wfCardWidth
                         height: root.wfCardH(index)
-                        Behavior on x { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-                        Behavior on y { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                        Behavior on x { enabled: !waterfall.moving; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+                        Behavior on y { enabled: !waterfall.moving; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                         z: wfMa.containsMouse || isSel ? 2 : 1
 
                         readonly property bool isSel: listView.currentIndex === index
@@ -558,11 +590,15 @@ Rectangle {
 
                         // 视口 ±800px 才解码,滚远即卸载(反馈轮12#6;
                         // 反馈轮15#3 余量加大,翻页后新卡不至于先白后图)
+                        // 反馈轮17#1:读量化视口带(不直读 contentY)——
+                        // 滚动的每一帧不再触发全部委托重估。
                         property bool nearView: {
-                            root.wfPosVersion;      // 重排后位置变化也要重估
+                            root.wfViewBand;       // 跨带(256px)才重估
+                            root.wfPosVersion;     // 重排后位置变化也要重估
+                            var top = root.wfViewBand * 256;
                             var yy = y;
-                            return yy > waterfall.contentY - 800
-                                && yy < waterfall.contentY + waterfall.height + 800;
+                            return yy > top - 800
+                                && yy < top + waterfall.height + 800;
                         }
                         property bool loadFailed: false
                         property string imgSource: path
@@ -598,7 +634,10 @@ Rectangle {
                                 anchors.margins: 2
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true
-                                cache: false
+                                // 反馈轮17#1:开 Qt 像素图缓存——回滚再滚
+                                // 不重解码(sourceSize 已限宽,单图缓存
+                                // 代价是 220px 缩略,不是原图)。
+                                cache: true
                                 sourceSize.width: Math.round(root.wfCardWidth)
                                 source: wfCell.nearView ? wfCell.imgSource : ""
                                 onStatusChanged: {
@@ -612,7 +651,9 @@ Rectangle {
                                             // 反馈轮16#1:var 内容突变不通知,
                                             // bump 版本号让 height 绑定重算
                                             root.wfSizeVersion++;
-                                            root.wfRelayout();
+                                            // 反馈轮17#1:重排防抖(120ms)——
+                                            // 逐图全表重排是滚动卡顿主源
+                                            wfLayoutDebounce.restart();
                                         }
                                     } else if (status === Image.Error) {
                                         // 索引里混着伪图片扩展名(如注册表事务

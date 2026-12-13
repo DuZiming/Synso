@@ -19,6 +19,20 @@ Rectangle {
     // 反馈轮9#5:组名/哈希过滤
     property string groupFilter: ""
 
+    // 反馈轮17#3:补两条重拉时机——引擎 open 完成(statsChanged)和
+    // 热索引就绪(fileModel 首轮列表到达)。构造期那发 500ms 单发撞上
+    // 引擎未开时,内容相同页就永远停在"0 组";热索引未暖时回退分组
+    // 只有总数没有成员,也要等暖后补一拉。只在空态补(0 组)——已有
+    // 数据时这些信号每 30s/每次翻页都来,不设门槛就是后台空转。
+    Connections {
+        target: bridge
+        function onStatsChanged() { if (dedupModel.totalCount === 0) dedupModel.reload() }
+    }
+    Connections {
+        target: fileModel
+        function onTotalCountChanged() { if (dedupModel.totalCount === 0) dedupModel.reload() }
+    }
+
     function filterMatches(name, hash) {
         var f = root.groupFilter.trim().toLowerCase();
         if (f === "") return true;

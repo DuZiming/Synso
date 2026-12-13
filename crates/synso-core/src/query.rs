@@ -54,6 +54,8 @@ pub struct Hit {
     pub size: u64,
     /// Unix-epoch seconds.
     pub mtime: i64,
+    /// 创建时间, Unix-epoch seconds(反馈轮17#2)。
+    pub ctime: i64,
     /// Extension text (lowercase, no leading dot); empty for no extension.
     pub ext: String,
     pub is_dir: bool,
@@ -310,6 +312,7 @@ pub(crate) fn run_sorted(
         let primary = match key {
             crate::browse::BrowseSortKey::Size => hot.size(a).cmp(&hot.size(b)),
             crate::browse::BrowseSortKey::Mtime => hot.mtime(a).cmp(&hot.mtime(b)),
+            crate::browse::BrowseSortKey::Ctime => hot.ctime(a).cmp(&hot.ctime(b)),
             crate::browse::BrowseSortKey::Name | crate::browse::BrowseSortKey::Path => {
                 hot.name_lower(a).cmp(hot.name_lower(b))
             }
@@ -853,6 +856,7 @@ pub(crate) fn hit_of(hot: &HotIndex, slot: usize) -> Hit {
         name: hot.name_original(slot).to_string(),
         size: hot.size(slot),
         mtime: hot.mtime(slot),
+        ctime: hot.ctime(slot),
         ext: hot.ext_of(hot.ext_id(slot)).to_string(),
         is_dir: hot.is_dir_entry(slot),
     }

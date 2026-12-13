@@ -74,6 +74,8 @@ pub enum BrowseSortKey {
     Path,
     Size,
     Mtime,
+    /// 创建时间(反馈轮17#2):系统资料库默认"最新创建在前"。
+    Ctime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,6 +133,8 @@ pub struct BrowseItem {
     pub size: u64,
     /// Unix-epoch seconds; 0 = unknown (same convention as `Hit.mtime`).
     pub mtime: i64,
+    /// 创建时间, Unix-epoch seconds; 0 = unknown(反馈轮17#2)。
+    pub ctime: i64,
     /// Lowercased extension without the dot; `None` when the name has none.
     pub ext: Option<String>,
 }
@@ -179,6 +183,7 @@ pub(crate) fn build_sorted(hot: &HotIndex, scope: &BrowseScope, sort: &BrowseSor
         let ord = match sort.key {
             BrowseSortKey::Size => hot.size(a).cmp(&hot.size(b)),
             BrowseSortKey::Mtime => hot.mtime(a).cmp(&hot.mtime(b)),
+            BrowseSortKey::Ctime => hot.ctime(a).cmp(&hot.ctime(b)),
             BrowseSortKey::Name => hot.name_lower(a).cmp(hot.name_lower(b)),
             // Tree order: dir row ids are assigned top-down by the walk
             // (parent before children), so (parent, name) approximates the
@@ -236,6 +241,7 @@ pub(crate) fn page_from(
                 name: hot.name_original(s).to_string(),
                 size: hot.size(s),
                 mtime: hot.mtime(s),
+                ctime: hot.ctime(s),
                 ext: (ext_id != 0).then(|| hot.ext_of(ext_id).to_ascii_lowercase()),
             }
         })

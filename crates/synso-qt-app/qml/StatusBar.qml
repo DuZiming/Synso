@@ -74,6 +74,13 @@ Rectangle {
                 }
                 root.volLoading = false;
             }
+            // 反馈轮17#4:扫描完成/统计刷新时弹卡若开着,卷明细跟着
+            // 重拉——此前只在打开瞬间取数,开着弹卡看扫描,数字永远
+            // 停在打开那一刻。
+            function onStatsChanged() {
+                if (!detailPopup.visible) return;
+                bridge.volumeListAsync();
+            }
         }
 
         ColumnLayout {
@@ -142,9 +149,20 @@ Rectangle {
             }
 
             Text {
-                visible: volumeModel.count === 0
+                visible: volumeModel.count === 0 && !root.volLoading
                 text: "未检测到固定卷"
                 font.pixelSize: 10; color: "#8b95a0"
+            }
+
+            // 反馈轮17#4:覆盖率的口径写在弹卡里——"已索引/磁盘已用",
+            // 缺口是页面文件/系统保护区这类不索引内容;扫描不会让它
+            // 涨到 100%,不是没生效。
+            Text {
+                visible: volumeModel.count > 0
+                Layout.fillWidth: true
+                text: "覆盖 = 已索引 ÷ 磁盘已用;缺口为页面文件/系统区等不入库内容"
+                font.pixelSize: 9; color: "#a8b0ba"
+                wrapMode: Text.WordWrap
             }
 
             Rectangle { Layout.fillWidth: true; height: 1; color: "#eee" }

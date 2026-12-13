@@ -18,6 +18,7 @@ typedef struct SynsoFileItem {
     char* dir_path;
     int64_t size;
     int64_t mtime;
+    int64_t ctime;   // 反馈轮17#2:创建时间(Unix 秒)
 } SynsoFileItem;
 
 typedef struct SynsoBrowseResult {

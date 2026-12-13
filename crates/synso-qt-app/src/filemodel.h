@@ -14,11 +14,11 @@ class FileModel : public QAbstractListModel {
     Q_PROPERTY(QString scopeJson READ scopeJson WRITE setScopeJson NOTIFY scopeJsonChanged)
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
     Q_PROPERTY(bool searchMode READ searchMode NOTIFY searchModeChanged)
-    // Sort axis for BROWSE mode: 0=Name 1=Path 2=Size 3=Mtime (the FFI's
-    // mapping). Writing either property reloads.
+    // Sort axis for BROWSE mode: 0=Name 1=Path 2=Size 3=Mtime 4=Ctime
+    // (the FFI's mapping). Writing either property reloads.
     Q_PROPERTY(int sortKey READ sortKey WRITE setSortKey NOTIFY sortKeyChanged)
     Q_PROPERTY(bool sortDesc READ sortDesc WRITE setSortDesc NOTIFY sortDescChanged)
-    // Sort axis for SEARCH mode: -1 = relevance (default), 0..3 as above.
+    // Sort axis for SEARCH mode: -1 = relevance (default), 0..4 as above.
     // Entering a new search resets to relevance (B2 §10).
     Q_PROPERTY(int searchSortKey READ searchSortKey WRITE setSearchSortKey NOTIFY searchSortKeyChanged)
     Q_PROPERTY(bool searchSortDesc READ searchSortDesc WRITE setSearchSortDesc NOTIFY searchSortDescChanged)
@@ -29,6 +29,7 @@ public:
         PathRole,
         SizeTextRole,
         MtimeTextRole,
+        CtimeTextRole,
         IdRole,
     };
 
@@ -78,7 +79,9 @@ private:
 
     QString m_scopeJson = "{\"kind\":\"all\"}";
     QString m_query;
-    int m_sortKey = 3; // Mtime — 库页默认最新在前(2026-12-12 反馈#4)
+    // 反馈轮17#2:默认创建时间倒序(用户要看"哪些是最新来的";
+    // 4 = Ctime,3 = Mtime)。
+    int m_sortKey = 4;
     bool m_sortDesc = true;
     int m_searchSortKey = -1; // relevance
     bool m_searchSortDesc = false;
@@ -94,6 +97,7 @@ private:
         QString dirPath;
         qint64 size;
         qint64 mtime;
+        qint64 ctime;
     };
     mutable QVector<CachedRow> m_cache;
     mutable int m_cacheStart = -1;

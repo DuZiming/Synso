@@ -1186,6 +1186,13 @@ impl Engine {
         // bookkeeping lock before touching the hot index — the engine's
         // locks never nest.
         let groups = Arc::clone(&lock_unpoisoned(&self.dedup.book).groups);
+        // 反馈轮17#3:重启后内存里没有运行结果(设计上分组不落盘)——
+        // 但每行的 hash_full 都在库里。此时直接按已存哈希派生分组,
+        // 查重页"内容相同"即刻有数据,不用重新分析。跑过分析后内存
+        // 结果(更新、带完整验证)自然接管。
+        if groups.is_empty() {
+            return self.stored_hash_groups(offset, limit);
+        }
         let hot = read_unpoisoned(&self.hot);
         // First pass: alive-member count per group (`slot_of_id` presence,
         // the exact rule the materialization below applies). This is the
@@ -1231,6 +1238,37 @@ impl Engine {
         DedupPage {
             groups: page,
             total_alive,
+        }
+    }
+
+    /// 反馈轮17#3:`dedup_groups` 的库内哈希回退——按 `files.hash_full`
+    /// 分组(≥2 个成员),页内成员经热索引物化并做存活过滤(删掉的
+    /// 文件自然掉出)。与运行结果同序(浪费量降序)。total 是 SQL 组数
+    /// (未做存活过滤,作前端总数够用——活组的精确计数只有运行结果
+    /// 那条路能给)。
+    fn stored_hash_groups(&self, offset: u32, limit: u32) -> DedupPage {
+        let (total, heads) = match lock_unpoisoned(&self.store).hash_group_page(offset, limit) {
+            Ok(page) => page,
+            Err(err) => {
+                log::warn!("synso: stored-hash group page failed: {err}");
+                return DedupPage { groups: Vec::new(), total_alive: 0 };
+            }
+        };
+        let hot = read_unpoisoned(&self.hot);
+        let mut page = Vec::with_capacity(heads.len());
+        for (hash, size, ids) in heads {
+            let members: Vec<crate::query::Hit> = ids
+                .iter()
+                .filter_map(|id| hot.slot_of_id(*id).map(|slot| query::hit_of(&hot, slot)))
+                .collect();
+            if members.len() < 2 {
+                continue; // 存活过滤后不足两员,组解散(与运行结果同规)
+            }
+            page.push(DupeGroup { hash, size, members });
+        }
+        DedupPage {
+            groups: page,
+            total_alive: total as u32,
         }
     }
 

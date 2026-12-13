@@ -23,6 +23,9 @@ ApplicationWindow {
     onCurrentPageChanged: {
         if (currentPage === "capacity") capacityView.reload();
         if (currentPage === "settings") settingsView.reloadFromEngine();
+        // 反馈轮17#3:查重页进页即拉——构造期的 500ms 单发会撞上引擎
+        // 未 open 的窗口期,此后无人补拉,页面就一直是"0 组"。
+        if (currentPage === "dedup") dedupModel.reload();
     }
 
     // 反馈轮14:冒烟直进分类(SYNSO_START_SCOPE=image|video|audio|doc)。
