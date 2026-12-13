@@ -177,12 +177,13 @@ QVariant FileModel::data(const QModelIndex& index, int role) const {
     }
     case MtimeTextRole: {
         if (cr.mtime <= 0) return "—";
-        return QDateTime::fromSecsSinceEpoch(cr.mtime).toString("yyyy-MM-dd");
+        // 反馈轮18#1:列表列也精确到分钟(原来只有日期)
+        return QDateTime::fromSecsSinceEpoch(cr.mtime).toString("yyyy-MM-dd hh:mm");
     }
     case CtimeTextRole: {
         // 反馈轮17#2:创建时间列(系统资料库默认按它倒序)
         if (cr.ctime <= 0) return "—";
-        return QDateTime::fromSecsSinceEpoch(cr.ctime).toString("yyyy-MM-dd");
+        return QDateTime::fromSecsSinceEpoch(cr.ctime).toString("yyyy-MM-dd hh:mm");
     }
     case IdRole:
         return cr.id;

@@ -25,7 +25,9 @@ ApplicationWindow {
         if (currentPage === "settings") settingsView.reloadFromEngine();
         // 反馈轮17#3:查重页进页即拉——构造期的 500ms 单发会撞上引擎
         // 未 open 的窗口期,此后无人补拉,页面就一直是"0 组"。
-        if (currentPage === "dedup") dedupModel.reload();
+        // 反馈轮18#7:只在空态拉——已有数据时进页直接亮缓存,不再每次
+        // 重新跑 SQL(那正是"每次打开都加载很久"的来源)。
+        if (currentPage === "dedup" && dedupModel.totalCount === 0) dedupModel.reload();
     }
 
     // 反馈轮14:冒烟直进分类(SYNSO_START_SCOPE=image|video|audio|doc)。

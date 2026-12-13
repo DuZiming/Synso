@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // picker, breadcrumb) + left path card + right children card (both
 // floating overlays, B2 §6). The sunburst is a Canvas-drawn 8-ring
 // FULL circle centered in the page; the selected chain is highlighted
-// in celadon. Wheel zooms (0.6–1.6, throttled — feedback: zoom lag);
+// in celadon. Wheel zooms (0.6–4.0, throttled — feedback: zoom lag);
 // double-click drills (re-roots the tree); an unindexed gray segment
 // rings a volume root (B2 §6). Segment geometry is precomputed into a
 // flat list on data change so paint/hit-test never re-walk the tree.
@@ -23,7 +23,7 @@ Rectangle {
     property string rootPath: ""
     property var volumes: []        // fixed volumes (Task 1 volume_list)
     property var rootVolume: null   // the volume object behind rootPath, if any
-    property real scaleFactor: 1.0  // wheel zoom, clamped 0.6–1.6
+    property real scaleFactor: 1.0  // wheel zoom, clamped 0.6–4.0 (反馈轮18#4)
     property real panX: 0           // 中键拖动平移(反馈轮4#5)
     property real panY: 0
     // 反馈轮16#3:滚轮缩放从"一格一格跳"改动画逼近(260ms OutCubic,
@@ -680,11 +680,13 @@ Rectangle {
                 // OutCubic 逼近(连发滚轮不断重定目标,平滑接力);
                 // 锚点取光标当前位置,缩放中 pan 逐帧补偿(见根级
                 // onScaleFactorChanged),指针指着的块不跑。
+                // 反馈轮18#5:上限 1.6→4.0、步进 0.0018→0.0022——
+                // 原来两档就到顶,小目录看不清;放大余地 ×2.5。
                 WheelHandler {
                     acceptedModifiers: Qt.NoModifier
                     onWheel: function(wheel) {
-                        var t = Math.max(0.6, Math.min(1.6,
-                            root.zoomTarget - wheel.angleDelta.y * 0.0018));
+                        var t = Math.max(0.6, Math.min(4.0,
+                            root.zoomTarget - wheel.angleDelta.y * 0.0022));
                         if (Math.abs(t - root.zoomTarget) < 0.00001) return;
                         root.zoomVec = Qt.point(
                             (wheel.x - canvas.width / 2 - root.panX) / root.scaleFactor,

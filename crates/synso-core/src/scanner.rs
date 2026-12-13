@@ -108,6 +108,11 @@ pub fn scan(store: &mut Store, opts: &ScanOptions, progress: &dyn Fn(u64)) -> Re
                     // Prune excluded subtrees and reparse points. Removing a
                     // directory here also stops jwalk from descending into
                     // it, which is what makes junction cycles impossible.
+                    // Prune excluded subtrees, reparse points and cloud
+                    // placeholders (反馈轮18#3:云盘占位不索引不下钻).
+                    // Removing a directory here also stops jwalk from
+                    // descending into it, which is what makes junction
+                    // cycles impossible.
                     children.retain(|child| match child {
                         // Keep read errors so the main loop can count them.
                         Err(_) => true,
@@ -116,6 +121,7 @@ pub fn scan(store: &mut Store, opts: &ScanOptions, progress: &dyn Fn(u64)) -> Re
                             !excluded(&matcher, &path, &walker_root)
                                 && !entry.file_type().is_symlink()
                                 && !has_reparse_attr(&path)
+                                && !has_cloud_placeholder_attr(&path)
                         }
                     });
                     // Prefetch metadata on the walker threads; the calling
@@ -268,9 +274,9 @@ pub(crate) fn scan_subtree(
             let matcher = matcher.clone();
             let root = root.to_path_buf();
             move |_depth, _path, _read_dir_state, children| {
-                // Same pruning as `scan`: excluded subtrees and reparse
-                // points never yield, which is what bounds the walk and
-                // keeps it out of junction cycles.
+                // Same pruning as `scan`: excluded subtrees, reparse points
+                // and cloud placeholders (反馈轮18#3) never yield, which is
+                // what bounds the walk and keeps it out of junction cycles.
                 children.retain(|child| match child {
                     // Keep read errors so the main loop can count them.
                     Err(_) => true,
@@ -279,6 +285,7 @@ pub(crate) fn scan_subtree(
                         !excluded(&matcher, &path, &root)
                             && !entry.file_type().is_symlink()
                             && !has_reparse_attr(&path)
+                            && !has_cloud_placeholder_attr(&path)
                     }
                 });
                 // Prefetch metadata on the walker threads; the calling
@@ -475,6 +482,15 @@ pub fn effective_roots(roots: &[String]) -> Vec<String> {
 /// `node_modules`.
 const RECYCLE_BIN_PATTERN: &str = "$Recycle.Bin";
 
+/// 反馈轮18#3:云同步盘目录名硬规则(与回收站同一机制、同一匹配方式——
+/// 裸段名、任意深度、大小写不敏感)。WPS 云盘(WPSDrive / WPS Cloud
+/// Files)、OneDrive、iCloudDrive 在 NTFS 上就是普通目录(2026-12-13 实测
+/// 用户机:属性 0x10,无重解析点、无云占位标记),属性过滤抓不到;
+/// 百度网盘等新版用云占位符的由 `has_reparse_attr` 的 RECALL 属性剪。
+/// 代价:任何同名目录都不入库——这些名字属于同步盘根目录约定,误伤面
+/// 可接受;用户真把本地工作目录起成这些名字属于极端情形。
+const CLOUD_DIR_PATTERNS: [&str; 4] = ["WPSDrive", "WPS Cloud Files", "OneDrive", "iCloudDrive"];
+
 /// Compiles the exclusion patterns plus the system-level
 /// [`RECYCLE_BIN_PATTERN`] hard rule. The user patterns keep their own
 /// semantics (case-insensitive on Windows, case-sensitive elsewhere);
@@ -500,6 +516,16 @@ pub(crate) fn build_matcher(patterns: &[String]) -> Result<GlobSet> {
         .build()
         .map_err(|err| SynsoError::InvalidPattern(format!("bad recycle-bin rule: {err}")))?;
     builder.add(recycle);
+    // 反馈轮18#3:云同步盘目录同样硬剪(见 CLOUD_DIR_PATTERNS 注释)。
+    for pattern in CLOUD_DIR_PATTERNS {
+        let cloud = GlobBuilder::new(pattern)
+            .case_insensitive(true)
+            .build()
+            .map_err(|err| {
+                SynsoError::InvalidPattern(format!("bad cloud-dir rule {pattern:?}: {err}"))
+            })?;
+        builder.add(cloud);
+    }
     builder
         .build()
         .map_err(|err| SynsoError::InvalidPattern(format!("bad exclusion patterns: {err}")))
@@ -663,6 +689,32 @@ fn has_reparse_attr(path: &Path) -> bool {
     use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
     file_attributes(path).is_some_and(|attrs| attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0)
+}
+
+/// 反馈轮18#3:云占位属性——重解析点之外,还要剪云盘占位符
+/// (OneDrive/百度网盘新版等的 RECALL_ON_OPEN / RECALL_ON_DATA_ACCESS,
+/// 以及 HSM 的 OFFLINE)。占位目录会被整个剪掉(不下钻,也不入库);
+/// `GetFileAttributesW` 只读属性不触发下载,不会把云文件拉到本地。
+#[cfg(windows)]
+fn has_cloud_placeholder_attr(path: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+        FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    };
+
+    file_attributes(path).is_some_and(|attrs| {
+        attrs
+            & (FILE_ATTRIBUTE_RECALL_ON_OPEN.0
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0
+                | FILE_ATTRIBUTE_OFFLINE.0)
+            != 0
+    })
+}
+
+#[cfg(not(windows))]
+fn has_cloud_placeholder_attr(_path: &Path) -> bool {
+    // 非 Windows 无云占位概念(见 file_attributes 的替身)。
+    false
 }
 
 #[cfg(not(windows))]
@@ -916,6 +968,40 @@ mod tests {
         }
         assert!(names.contains(&"keep.txt"));
         assert!(names.contains(&"ok.rs"));
+    }
+
+    /// 反馈轮18#3:云同步目录按名字硬排除。WPS 云盘(WPSDrive/WPS Cloud
+    /// Files)、OneDrive、iCloudDrive 在盘上是普通目录(实测无重解析/云
+    /// 占位属性),属性过滤抓不到,只能像回收站一样按段名匹配,任意深度
+    /// 剪枝。大小写不敏感(wpsdrive 也剪)。
+    #[test]
+    fn scan_skips_cloud_sync_dirs() {
+        let (tmp, db, mut store) = test_store();
+        let root = tmp.path().join("user");
+        for cloud in [
+            "WPSDrive",
+            "WPS Cloud Files",
+            "Onedrive",
+            "iCloudDrive",
+            "normal",
+        ] {
+            fs::create_dir_all(root.join(cloud).join("inner")).unwrap();
+            fs::write(root.join(cloud).join("inner").join("doc.txt"), b"c").unwrap();
+        }
+
+        let stats = scan(&mut store, &opts_for(&root), &|_| {}).unwrap();
+
+        assert_eq!(stats.files, 1, "only the normal/ subtree is indexed");
+        let rows = all_rows(&db);
+        let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        for cloud_dir in ["WPSDrive", "WPS Cloud Files", "Onedrive", "iCloudDrive"] {
+            assert!(
+                !names.contains(&cloud_dir),
+                "{cloud_dir} must be pruned like the recycle bin"
+            );
+        }
+        assert!(names.contains(&"normal"));
+        assert!(names.contains(&"doc.txt"));
     }
 
     /// The exclusion matcher must honor the HOST filesystem's casing rules:

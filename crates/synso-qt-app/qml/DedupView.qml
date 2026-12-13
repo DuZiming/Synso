@@ -19,6 +19,29 @@ Rectangle {
     // 反馈轮9#5:组名/哈希过滤
     property string groupFilter: ""
 
+    // 反馈轮18#6:切页回来还原滚动位置(同 FileCanvas 机制)
+    property real savedScrollY: 0
+    Timer {
+        id: dedupScrollRestore
+        interval: 50
+        repeat: true
+        onTriggered: {
+            if (root.savedScrollY <= 0
+                || groupList.contentHeight >= groupList.height + 8) {
+                groupList.contentY = Math.min(root.savedScrollY,
+                        Math.max(0, groupList.contentHeight - groupList.height))
+                stop()
+            }
+        }
+    }
+    onVisibleChanged: {
+        if (visible) {
+            dedupScrollRestore.restart()
+        } else {
+            savedScrollY = groupList.contentY
+        }
+    }
+
     // 反馈轮17#3:补两条重拉时机——引擎 open 完成(statsChanged)和
     // 热索引就绪(fileModel 首轮列表到达)。构造期那发 500ms 单发撞上
     // 引擎未开时,内容相同页就永远停在"0 组";热索引未暖时回退分组
@@ -84,17 +107,26 @@ Rectangle {
         // ── Group list ──
         // 反馈轮10#2:spacing 归零、卡距挪进委托根——旧 spacing 对
         // 被过滤掉的高度 0 卡照样生效,一过滤满屏都是空档。
-        ListView {
-            id: groupList
+        // 反馈轮18#6:外层 Item + NoButton 覆盖 MouseArea 接管滚轮
+        // (Flickable 内置滚轮处理先吃事件,WheelHandler 收不到),一格 ×3。
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            model: dedupModel
-            boundsBehavior: Flickable.StopAtBounds
-            spacing: 0
-            topMargin: 8
-            bottomMargin: 8
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            ListView {
+                id: groupList
+                anchors.fill: parent
+                clip: true
+                model: dedupModel
+                boundsBehavior: Flickable.StopAtBounds
+                spacing: 0
+                topMargin: 8
+                bottomMargin: 8
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                // 反馈轮18#6:滚动位置随手记——切页回来不再回顶(机制同
+                // FileCanvas 的 savedScrollY)。
+                onContentYChanged: if (root.visible) root.savedScrollY = contentY
 
             delegate: Item {
                 width: groupList.width
@@ -385,6 +417,19 @@ Rectangle {
                     height: 1
                     color: "#eceff4"
                 }
+                }
+            }
+            }
+
+            // 反馈轮18#6:NoButton 不拦卡片点击/悬停,只拦滚轮,一格 ×3。
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.NoButton
+                onWheel: function(wheel) {
+                    wheel.accepted = true
+                    var maxy = Math.max(0, groupList.contentHeight - groupList.height)
+                    var ny = groupList.contentY - wheel.angleDelta.y * 3
+                    groupList.contentY = Math.max(0, Math.min(maxy, ny))
                 }
             }
         }

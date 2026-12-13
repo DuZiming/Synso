@@ -95,6 +95,7 @@ Rectangle {
     readonly property real wfGap: 12
     readonly property real wfDefAspect: 1.25   // 未加载时的默认纵横比
     property var wfAspects: ({})   // row -> 图片纵横比 h/w
+    property var wfFailed: ({})    // 反馈轮18#4:row -> 图片加载失败(重排跳过不占位)
     property var wfPos: ({})       // row -> {x, y}
     property real wfUsedWidth: 0   // 实际铺用宽(居中偏移用)
     property real wfTotalHeight: 0
@@ -117,6 +118,34 @@ Rectangle {
         onTriggered: if (root.imageMode) root.wfRelayout()
     }
 
+    // ── 反馈轮18#6:切页回来还原滚动位置 ──
+    // StackLayout 隐藏本页时,ListView 拆掉全部委托 → contentHeight 塌
+    // 0 → contentY 被拖回 0,回来就"回到顶部"。可见期间两个视图都在
+    // onContentYChanged 里随手记 savedScrollY;重新可见后等 contentHeight
+    // 长回来(模型分页数没丢,通常一拍即合)再把 contentY 放回去。
+    property real savedScrollY: 0
+    Timer {
+        id: scrollRestore
+        interval: 50
+        repeat: true
+        onTriggered: {
+            var v = root.imageMode ? waterfall : listView
+            if (root.savedScrollY <= 0 || v.contentHeight >= v.height + 8) {
+                v.contentY = Math.min(root.savedScrollY,
+                                      Math.max(0, v.contentHeight - v.height))
+                stop()
+            }
+        }
+    }
+    onVisibleChanged: {
+        // 隐藏时最后一记兜底(防 contentY 在同帧被钳制);可见时启动还原。
+        if (visible) {
+            scrollRestore.restart()
+        } else {
+            savedScrollY = imageMode ? waterfall.contentY : listView.contentY
+        }
+    }
+
     function wfCardH(rowIdx) {
         wfSizeVersion;  // 依赖锚点:内容变了 bump 它,调用方绑定才重算
         var a = wfAspects[rowIdx];
@@ -137,6 +166,10 @@ Rectangle {
         for (var c = 0; c < cols; c++) colH.push(0);
         var n = fileModel.rowCount();
         for (var i = 0; i < n; i++) {
+            // 反馈轮18#4:加载失败的行不参与排布、不占位(委托的
+            // visible 绑定看 wfPos,undefined 即整卡隐藏);索引等
+            // 下次扫描自愈,页面不再留 × 占位卡。
+            if (wfFailed[i]) { wfPos[i] = undefined; continue; }
             var col = 0;
             for (var k = 1; k < cols; k++) if (colH[k] < colH[col]) col = k;
             wfPos[i] = { x: wfGap + col * (wfCardWidth + wfGap), y: colH[col] };
@@ -158,15 +191,17 @@ Rectangle {
         function onTotalCountChanged() { if (root.imageMode) root.wfRelayout() }
         function onModelReset() {
             root.wfAspects = {};
+            root.wfFailed = {};
             root.wfPos = {};
             if (root.imageMode) root.wfRelayout();
         }
     }
 
     // 反馈轮5#2:可调列宽(创建/修改时间/大小三列,名称列吃剩余宽度)
+    // 反馈轮18#1:时间到分钟后加宽 104→132,放下 yyyy-MM-dd hh:mm
     property real sizeColWidth: 78
-    property real mtimeColWidth: 104
-    property real ctimeColWidth: 104
+    property real mtimeColWidth: 132
+    property real ctimeColWidth: 132
 
     // 反馈轮4#3:启动竞态兜底——若引擎 filesChanged 在列表就绪前错过,
     // 列表会一直空白;延迟两次重拉(引擎慢启动/首开 DB 忙时覆盖)。
@@ -380,28 +415,41 @@ Rectangle {
         // 模型只暴露已加载行(每页 200),滚到接近底部自动 loadMore 追加
         // 下一页;totalCount 仍是全量。ensureCached 的 200 行窗口缓存
         // 继续按需取数。
-        ListView {
-            id: listView
+        // 反馈轮18#6:外面包一层 Item,放 NoButton 覆盖 MouseArea 接管
+        // 滚轮(Flickable 自带的滚轮处理会先吃掉事件,子级 WheelHandler
+        // 根本收不到——覆盖层 MouseArea 才拦得住),一格 ×3。
+        // wrapper 自身按模式显隐——ColumnLayout 跳过不可见子项,两个
+        // wrapper(表格/瀑布流)才不会各占半格。
+        Item {
+            visible: !root.imageMode
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            cacheBuffer: 600
-            model: fileModel
-            currentIndex: -1  // 反馈轮3#3:默认不选,详情栏不出现
-            boundsBehavior: Flickable.StopAtBounds
-            visible: !root.imageMode
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-            onContentYChanged: {
-                if (contentY + height > contentHeight - 320) {
-                    fileModel.loadMore();
+            ListView {
+                id: listView
+                anchors.fill: parent
+                clip: true
+                cacheBuffer: 600
+                model: fileModel
+                currentIndex: -1  // 反馈轮3#3:默认不选,详情栏不出现
+                boundsBehavior: Flickable.StopAtBounds
+                visible: !root.imageMode
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                onContentYChanged: {
+                    // 反馈轮18#6:滚动位置随手记——列表页隐藏时 ListView
+                    // 会拆掉全部委托、contentHeight 塌到 0,把 contentY 拖回
+                    // 0(切页回来变顶部的根因)。可见期间持续记,回来再还。
+                    if (root.visible) root.savedScrollY = contentY;
+                    if (contentY + height > contentHeight - 320) {
+                        fileModel.loadMore();
+                    }
                 }
-            }
-            onDragEnded: {
-                if (contentY + height > contentHeight - 320) {
-                    fileModel.loadMore();
+                onDragEnded: {
+                    if (contentY + height > contentHeight - 320) {
+                        fileModel.loadMore();
+                    }
                 }
-            }
 
             delegate: Rectangle {
                 id: rowDel
@@ -529,25 +577,49 @@ Rectangle {
                     }
                 }
             }
+            }
+
+            // 反馈轮18#6:NoButton 不拦点击(行选中/悬停照旧),只拦滚轮;
+            // 标准档位 ±120 → ×3 ≈ 360px ≈ 12 行,直接定 contentY 无惯性。
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.NoButton
+                visible: !root.imageMode
+                onWheel: function(wheel) {
+                    wheel.accepted = true
+                    var maxy = Math.max(0, listView.contentHeight - listView.height)
+                    var ny = listView.contentY - wheel.angleDelta.y * 3
+                    listView.contentY = Math.max(0, Math.min(maxy, ny))
+                }
+            }
         }
 
         // ── 图片瀑布流(反馈轮12#6) ──
         // 纯 QML 版:等宽多列、按各图纵横比排到最短列;缩略由
         // sourceSize.width 限制解码成本(真·缩略图管线在后续计划)。
-        Flickable {
-            id: waterfall
+        // 反馈轮18#6:外层 Item + NoButton 覆盖 MouseArea 接管滚轮
+        // (Flickable 内置滚轮处理先吃事件,WheelHandler 收不到),一格 ×3。
+        // wrapper 按模式显隐(见上方表格 wrapper 注释)。
+        Item {
             visible: root.imageMode
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            contentHeight: wfContent.height
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            Flickable {
+                id: waterfall
+                visible: root.imageMode
+                anchors.fill: parent
+                clip: true
+                contentHeight: wfContent.height
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             onContentYChanged: {
                 // 反馈轮17#1:量化视口带(每 256px 一档)——nearView 的
                 // 重估从逐帧降到跨档;±800 余量远大于档宽,不会漏载。
                 root.wfViewBand = Math.floor(contentY / 256);
+                // 反馈轮18#6:滚动位置随手记(切页回来还原,见 listView)
+                if (root.visible) root.savedScrollY = contentY;
                 // 反馈轮15#3:图片页预载边加大(图片解码贵,提前两屏拉行)
                 if (contentY + height > contentHeight - 600) {
                     fileModel.loadMore();
@@ -656,9 +728,15 @@ Rectangle {
                                             wfLayoutDebounce.restart();
                                         }
                                     } else if (status === Image.Error) {
-                                        // 索引里混着伪图片扩展名(如注册表事务
-                                        // 日志)——终态置灰,不再永远转圈
+                                        // 反馈轮18#4:解码失败(文件已删/
+                                        // 伪图片扩展名)不再留 × 占位卡——
+                                        // 标记后防抖重排,整卡从流里消失,
+                                        // 索引等下次扫描自愈。
                                         wfCell.loadFailed = true;
+                                        if (!root.wfFailed[index]) {
+                                            root.wfFailed[index] = true;
+                                            wfLayoutDebounce.restart();
+                                        }
                                     }
                                 }
                             }
@@ -692,6 +770,21 @@ Rectangle {
                             onClicked: listView.currentIndex = index
                         }
                     }
+                }
+            }
+            }
+
+            // 反馈轮18#6:NoButton 不拦卡片的点击/悬停,只拦滚轮;
+            // 一格 ×3 ≈ 1.5 张卡高,直接定 contentY 无惯性。
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.NoButton
+                visible: root.imageMode
+                onWheel: function(wheel) {
+                    wheel.accepted = true
+                    var maxy = Math.max(0, waterfall.contentHeight - waterfall.height)
+                    var ny = waterfall.contentY - wheel.angleDelta.y * 3
+                    waterfall.contentY = Math.max(0, Math.min(maxy, ny))
                 }
             }
         }

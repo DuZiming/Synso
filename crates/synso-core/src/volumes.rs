@@ -24,12 +24,16 @@ pub struct VolumeInfo {
 }
 
 /// All fixed (non-removable) local volumes, sorted by mount path.
+/// 反馈轮18#3:只留本地固定盘——sysinfo 的 `is_removable` 抓不住映射的
+/// 网络盘(SMB/NFS 挂成盘符时非 removable),Windows 下再按
+/// `GetDriveTypeW == DRIVE_FIXED` 过一遍,网络盘/光驱/RAM 盘都不入库。
 pub fn fixed_volumes() -> Vec<VolumeInfo> {
     let disks = Disks::new_with_refreshed_list();
     let mut volumes: Vec<VolumeInfo> = disks
         .list()
         .iter()
         .filter(|disk| !disk.is_removable())
+        .filter(|disk| is_fixed_mount(disk.mount_point()))
         .map(|disk| VolumeInfo {
             path: disk.mount_point().to_string_lossy().into_owned(),
             label: volume_label(disk),
@@ -39,6 +43,31 @@ pub fn fixed_volumes() -> Vec<VolumeInfo> {
         .collect();
     volumes.sort_by(|a, b| a.path.cmp(&b.path));
     volumes
+}
+
+/// `GetDriveTypeW(root) == DRIVE_FIXED`(3):本地硬盘。网络盘
+/// (DRIVE_REMOTE)、可移动盘、光驱、RAM 盘都不算。非 Windows 恒真
+/// (那里的 `is_removable` 已是全部语义)。
+#[cfg(windows)]
+fn is_fixed_mount(mount: &std::path::Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
+
+    let mut wide: Vec<u16> = mount.as_os_str().encode_wide().collect();
+    // GetDriveTypeW 需要根路径拼写("C:\");sysinfo 的挂载点带尾反斜杠,
+    // 自定义扫描根可能没有,补上。
+    if wide.last() != Some(&(b'\\' as u16)) {
+        wide.push(b'\\' as u16);
+    }
+    wide.push(0);
+    unsafe { GetDriveTypeW(PCWSTR::from_raw(wide.as_ptr())) == DRIVE_FIXED }
+}
+
+#[cfg(not(windows))]
+fn is_fixed_mount(_mount: &std::path::Path) -> bool {
+    true
 }
 
 /// Whether `root` names exactly the volume behind one of `volumes` — the
