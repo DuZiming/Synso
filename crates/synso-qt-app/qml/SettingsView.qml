@@ -18,6 +18,9 @@ Rectangle {
     property var settings: null
     // Fixed volumes (label/path) for the checkbox list.
     property var volumes: []
+    // 反馈轮16#5:扫描进行中(按钮禁用 + 状态行进度)。点击即置位,
+    // 引擎的 scanProgress/scanFinished/scanFailed 信号随后接管。
+    property bool scanning: false
 
     function loadSettings() {
         try {
@@ -25,11 +28,9 @@ Rectangle {
         } catch (e) {
             root.settings = {};
         }
-        try {
-            root.volumes = JSON.parse(bridge.volumeListJson());
-        } catch (e) {
-            root.volumes = [];
-        }
+        // 反馈轮16#5:卷列表改异步(r15#9 同款)——同步版遇掉线网络卷
+        // 能把 GUI 卡住几秒,而设置页正是用户最常停留的页面。
+        bridge.volumeListAsync();
 
         var lang = root.settings.lang || "auto";
         langBox.currentIndex = lang === "zh" ? 1 : (lang === "en" ? 2 : 0);
@@ -37,23 +38,25 @@ Rectangle {
         var gear = root.settings.dedup_gear || "standard";
         gearBox.currentIndex = gear === "gentle" ? 0 : (gear === "turbo" ? 2 : 1);
 
-        // Checked = included. Persisted empty volumes list = ALL fixed
-        // volumes, rendered as everything checked. The checkbox list is
-        // (re)built from the engine's fixed-volume list.
-        var included = (root.settings.volumes || []);
-        volumeChecks.clear();
-        for (var v = 0; v < root.volumes.length; v++) {
-            volumeChecks.append({
-                label: root.volumes[v].label,
-                path: root.volumes[v].path,
-                checked: included.length === 0 || included.indexOf(root.volumes[v].path) >= 0
-            });
-        }
-
         exclModel.clear();
         var ex = root.settings.exclusions || [];
         for (var j = 0; j < ex.length; j++) exclModel.append({rule: ex[j]});
         statusText.text = "";
+    }
+
+    // 卷列表异步到达 → 建勾选列表(checked 取自 settings.volumes,
+    // 空列表 = 全部固定卷,渲染为全勾)。
+    function buildVolumeChecks(vols) {
+        root.volumes = vols;
+        var included = (root.settings ? root.settings.volumes : null) || [];
+        volumeChecks.clear();
+        for (var v = 0; v < vols.length; v++) {
+            volumeChecks.append({
+                label: vols[v].label,
+                path: vols[v].path,
+                checked: included.length === 0 || included.indexOf(vols[v].path) >= 0
+            });
+        }
     }
 
     // Page-activation reload (Main.qml calls this when the page becomes
@@ -127,6 +130,29 @@ Rectangle {
             if (!root.settings || Object.keys(root.settings).length === 0)
                 loadSettings();
         }
+        // 反馈轮16#5:异步卷列表到达,补建勾选区
+        function onVolumeListReady(json) {
+            try {
+                root.buildVolumeChecks(JSON.parse(json));
+            } catch (e) { /* 保持现状 */ }
+        }
+        // 反馈轮16#5:扫描全程可见反馈(此前点击后毫无动静,失败也
+        // 只进日志)。进度节流:引擎每 1000 项发一次,直接刷新即可。
+        function onScanProgress(done, total) {
+            root.scanning = true;
+            statusText.color = "#2e8a76";
+            statusText.text = "全盘扫描进行中…已索引 " + done + " 项";
+        }
+        function onScanFinished(files, dirs) {
+            root.scanning = false;
+            statusText.color = "#2e8a76";
+            statusText.text = "扫描完成:" + files + " 文件," + dirs + " 目录";
+        }
+        function onScanFailed(message) {
+            root.scanning = false;
+            statusText.color = "#c9825f";
+            statusText.text = "扫描失败:" + message;
+        }
     }
 
     ColumnLayout {
@@ -154,7 +180,17 @@ Rectangle {
             spacing: 10
             Text { text: "全盘扫描"; font.pixelSize: 13 }
             Item { Layout.fillWidth: true }
-            AppButton { text: "开始扫描"; onClicked: bridge.scanStart() }
+            // 反馈轮16#5:扫描中禁用按钮 + 状态行实时反馈
+            AppButton {
+                text: root.scanning ? "扫描中…" : "开始扫描"
+                enabled: !root.scanning
+                onClicked: {
+                    root.scanning = true;
+                    statusText.color = "#2e8a76";
+                    statusText.text = "全盘扫描进行中…";
+                    bridge.scanStart();
+                }
+            }
         }
         RowLayout {
             Layout.fillWidth: true

@@ -26,6 +26,21 @@ Rectangle {
     property real scaleFactor: 1.0  // wheel zoom, clamped 0.6–1.6
     property real panX: 0           // 中键拖动平移(反馈轮4#5)
     property real panY: 0
+    // 反馈轮16#3:滚轮缩放从"一格一格跳"改动画逼近(260ms OutCubic,
+    // 每帧重画);锚点跟随光标——缩放时保持在鼠标下的那块内容不动,
+    // 地图才有"贴着指针放大"的手感。
+    property real zoomTarget: 1.0   // 动画要到达的目标倍率
+    property bool zoomAnchored: false       // 已捕获锚点(捕获后 pan 跟随)
+    property point zoomVec: Qt.point(0, 0)  // 锚点内容向量(屏幕偏移 = vec × s)
+    property point zoomAnchorScreen: Qt.point(0, 0)  // 锚点的屏幕坐标
+    onScaleFactorChanged: {
+        if (zoomAnchored) {
+            // pan 补偿:锚点内容点保持在捕获时的光标位置
+            panX = zoomAnchorScreen.x - canvas.width / 2 - zoomVec.x * scaleFactor;
+            panY = zoomAnchorScreen.y - canvas.height / 2 - zoomVec.y * scaleFactor;
+        }
+        canvas.requestPaint();   // 动画每帧都重画(替代旧的 30ms 定时器)
+    }
     property bool showUnindexedHint: false
     // 反馈轮9#4/#8:重活(组合根 2×100k 节点树)不再堵在点击/启动的
     // 调用栈里——reload 先调度再干,页面立刻可见,数据后到。
@@ -93,6 +108,12 @@ Rectangle {
         catch (e) { return null; }
     }
     function loadCompositeRoot() {
+        // 反馈轮16(冒烟发现):进页早于引擎 open 时 volumes 拿到空表,
+        // 组合根会退化成"只有硬盘环"且不再自愈(reload 只在进页时跑)。
+        // 这里兜底:组合根每次构建前发现 volumes 空,就重拉一次卷表。
+        if (volumes.length === 0) {
+            try { volumes = JSON.parse(bridge.volumeListJson()); } catch (e) { volumes = []; }
+        }
         var root2 = { name: "", bytes: 0, children: [] };
         var missing = false;
 
@@ -655,20 +676,34 @@ Rectangle {
                     ctx.stroke();
                 }
 
-                // 反馈#3:wheel zoom was laggy — coalesce events into one
-                // paint per 30ms and keep paint cheap via flatSegs.
+                // 反馈轮16#3:缩放丝滑化——目标倍率先行,动画 260ms
+                // OutCubic 逼近(连发滚轮不断重定目标,平滑接力);
+                // 锚点取光标当前位置,缩放中 pan 逐帧补偿(见根级
+                // onScaleFactorChanged),指针指着的块不跑。
                 WheelHandler {
                     acceptedModifiers: Qt.NoModifier
                     onWheel: function(wheel) {
-                        root.scaleFactor = Math.max(0.6, Math.min(1.6,
-                            root.scaleFactor - wheel.angleDelta.y * 0.0012));
-                        zoomTimer.restart();
+                        var t = Math.max(0.6, Math.min(1.6,
+                            root.zoomTarget - wheel.angleDelta.y * 0.0018));
+                        if (Math.abs(t - root.zoomTarget) < 0.00001) return;
+                        root.zoomVec = Qt.point(
+                            (wheel.x - canvas.width / 2 - root.panX) / root.scaleFactor,
+                            (wheel.y - canvas.height / 2 - root.panY) / root.scaleFactor);
+                        root.zoomAnchorScreen = Qt.point(wheel.x, wheel.y);
+                        root.zoomAnchored = true;
+                        root.zoomTarget = t;
+                        zoomAnim.stop();
+                        zoomAnim.from = root.scaleFactor;
+                        zoomAnim.to = t;
+                        zoomAnim.start();
                     }
                 }
-                Timer {
-                    id: zoomTimer
-                    interval: 30
-                    onTriggered: canvas.requestPaint()
+                NumberAnimation {
+                    id: zoomAnim
+                    target: root
+                    property: "scaleFactor"
+                    duration: 260
+                    easing.type: Easing.OutCubic
                 }
 
                 // 中键拖动平移(反馈轮4#5)

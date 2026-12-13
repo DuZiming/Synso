@@ -19,7 +19,7 @@ CXXFLAGS      = -nologo -Zc:wchar_t -FS -Zc:rvalueCast -Zc:inline -Zc:strictStri
 INCPATH       = -I. -Isrc -IC:\Qt\6.8.3\msvc2022_64\include -IC:\Qt\6.8.3\msvc2022_64\include\QtQuickControls2 -IC:\Qt\6.8.3\msvc2022_64\include\QtQuick -IC:\Qt\6.8.3\msvc2022_64\include\QtOpenGL -IC:\Qt\6.8.3\msvc2022_64\include\QtWidgets -IC:\Qt\6.8.3\msvc2022_64\include\QtGui -IC:\Qt\6.8.3\msvc2022_64\include\QtQmlMeta -IC:\Qt\6.8.3\msvc2022_64\include\QtQmlModels -IC:\Qt\6.8.3\msvc2022_64\include\QtQmlWorkerScript -IC:\Qt\6.8.3\msvc2022_64\include\QtQml -IC:\Qt\6.8.3\msvc2022_64\include\QtQmlIntegration -IC:\Qt\6.8.3\msvc2022_64\include\QtNetwork -IC:\Qt\6.8.3\msvc2022_64\include\QtConcurrent -IC:\Qt\6.8.3\msvc2022_64\include\QtCore -Idebug -I/include -IC:\Qt\6.8.3\msvc2022_64\mkspecs\win32-msvc 
 LINKER        = link
 LFLAGS        = /NOLOGO /DYNAMICBASE /NXCOMPAT /DEBUG /SUBSYSTEM:WINDOWS "/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' publicKeyToken='6595b64144ccf1df' language='*' processorArchitecture='*'"
-LIBS          = /LIBPATH:C:\Users\admin\Desktop\Synso\.claude\worktrees\qt-page-features\target\release C:\Users\admin\Desktop\Synso\.claude\worktrees\qt-page-features\target\release\synso_ffi.lib OleAut32.lib Propsys.lib Advapi32.lib User32.lib Kernel32.lib WS2_32.lib Ntdll.lib Bcrypt.lib Rpcrt4.lib Secur32.lib Gdi32.lib Shell32.lib Shlwapi.lib Version.lib Ole32.lib Userenv.lib Winmm.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6QuickControls2d.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Quickd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6OpenGLd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Widgetsd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Guid.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlMetad.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlModelsd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlWorkerScriptd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Qmld.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Networkd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Concurrentd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Cored.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6EntryPointd.lib shell32.lib  
+LIBS          = /LIBPATH:C:\Users\admin\Desktop\Synso\.claude\worktrees\qt-page-features\target\release C:\Users\admin\Desktop\Synso\.claude\worktrees\qt-page-features\target\release\synso_ffi.lib OleAut32.lib Propsys.lib Advapi32.lib User32.lib Kernel32.lib WS2_32.lib Ntdll.lib Bcrypt.lib Rpcrt4.lib Secur32.lib Gdi32.lib Shell32.lib Shlwapi.lib Version.lib Ole32.lib Userenv.lib Winmm.lib mfplat.lib mfuuid.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6QuickControls2d.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Quickd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6OpenGLd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Widgetsd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Guid.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlMetad.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlModelsd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlWorkerScriptd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Qmld.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Networkd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Concurrentd.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6Cored.lib C:\Qt\6.8.3\msvc2022_64\lib\Qt6EntryPointd.lib shell32.lib  
 QMAKE         = C:\Qt\6.8.3\msvc2022_64\bin\qmake.exe
 DEL_FILE      = del
 CHK_DIR_EXISTS= if not exist
@@ -843,6 +843,14 @@ debug\main.obj: src\main.cpp C:\Qt\6.8.3\msvc2022_64\include\QtWidgets\QApplicat
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbasictimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QDebug \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QDateTime \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QDir \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdir.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdirlisting.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfiledevice.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfile.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfileinfo.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QFile \
 		src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
 		synso_ffi.h \
@@ -1244,7 +1252,140 @@ debug\engine_bridge.obj: src\engine_bridge.cpp src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQml\qqmldebug.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQml\qqmlinfo.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQml\qqmlerror.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QDebug
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QDebug \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\QtConcurrent \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\QtConcurrentDepends \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QtCore \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QtCoreDepends \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q20algorithm.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q20chrono.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q20map.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q20vector.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q23functional.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q26numeric.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qabstractanimation.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qabstracteventdispatcher.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qabstractitemmodel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qabstractnativeeventfilter.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qabstractproxymodel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qanimationgroup.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qapplicationstatic.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMutex \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qassociativeiterable.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qatomicscopedvaluerollback.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbasictimer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbitarray.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbuffer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbytearraymatcher.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcache.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcborarray.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcbormap.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcborstream.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcborstreamreader.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcborstreamwriter.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qchronotimer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qproperty.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qpropertyprivate.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcollator.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcommandlineoption.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcommandlineparser.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qconcatenatetablesproxymodel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcryptographichash.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdir.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdirlisting.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdiriterator.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qeasingcurve.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfactoryinterface.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfileselector.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QStringList \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfilesystemwatcher.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfuturesynchronizer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfuturewatcher.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qidentityproxymodel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qitemselectionmodel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qjsonarray.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qlatin1stringmatcher.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qlibrary.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qlibraryinfo.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qlockfile.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qloggingcategory.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmessageauthenticationcode.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmimedata.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmimedatabase.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmimetype.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qobjectcleanuphandler.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qoperatingsystemversion.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qparallelanimationgroup.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qpauseanimation.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qpermissions.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qplugin.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qpluginloader.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qpropertyanimation.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvariantanimation.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qqueue.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qrandom.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qreadwritelock.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qresource.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsavefile.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qscopedvaluerollback.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsemaphore.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsequentialanimationgroup.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsequentialiterable.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsettings.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsharedmemory.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtipccommon.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsignalmapper.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsimd.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsocketnotifier.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsortfilterproxymodel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qstack.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qstandardpaths.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qstaticlatin1stringmatcher.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qstdlibdetection.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qstorageinfo.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qstringlistmodel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsystemsemaphore.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtcoreversion.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtemporarydir.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtemporaryfile.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtextboundaryfinder.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qthreadstorage.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimeline.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtranslator.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtransposeproxymodel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtsymbolmacros.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qurlquery.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvarianthash.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QVariant \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvariantlist.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvariantmap.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMap \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvector.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qwaitcondition.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QDeadlineTimer \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qwineventnotifier.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qxmlstream.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qxpfunctional.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtaskbuilder.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentstoredfunctioncall.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrent_global.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentexports.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentrunbase.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentcompilertest.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentfilter.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentfilterkernel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentiteratekernel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentmedian.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentthreadengine.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentmapkernel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentreducekernel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentfunctionwrappers.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentmap.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentrun.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrenttask.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtConcurrent\qtconcurrentversion.h
 
 debug\dedupmodel.obj: src\dedupmodel.cpp src\dedupmodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QAbstractListModel \

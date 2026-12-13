@@ -99,8 +99,14 @@ Rectangle {
     property real wfUsedWidth: 0   // 实际铺用宽(居中偏移用)
     property real wfTotalHeight: 0
     property int wfPosVersion: 0
+    // 反馈轮16#1:QML var 属性改"内容"不触发通知——wfAspects[index]=a
+    // 后 height 绑定根本不会重算(卡高全停在默认 1.25,上下白边)。
+    // 版本号是老套路(同 wfPosVersion):wfCardH 先读它,height 绑定
+    // 依赖它,图量出真实比例后 bump 一次,高度与排布立刻跟着变。
+    property int wfSizeVersion: 0
 
     function wfCardH(rowIdx) {
+        wfSizeVersion;  // 依赖锚点:内容变了 bump 它,调用方绑定才重算
         var a = wfAspects[rowIdx];
         if (a === undefined) a = wfDefAspect;
         // 反馈轮15#2/#3:细长图(色条/长截图,纵横比 1:50+)会把卡片撑到
@@ -603,6 +609,9 @@ Rectangle {
                                         var old = root.wfAspects[index];
                                         if (old === undefined || Math.abs(old - a) > 0.01) {
                                             root.wfAspects[index] = a;
+                                            // 反馈轮16#1:var 内容突变不通知,
+                                            // bump 版本号让 height 绑定重算
+                                            root.wfSizeVersion++;
                                             root.wfRelayout();
                                         }
                                     } else if (status === Image.Error) {

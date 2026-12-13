@@ -329,10 +329,15 @@ Rectangle {
             width: 32; height: 28; radius: 8
             anchors.horizontalCenter: parent.horizontalCenter
             color: expandBtnMa.containsMouse ? "#f0f0f0" : "transparent"
-            Text {
+            // 反馈轮16#4:文字箭头"⟩/⟨"和全套线性图标不搭——换成
+            // RailIcon 同款 1.7px 双箭头(收起时朝左、展开时朝右),
+            // 悬停变主色,和工具条图标一套手感。
+            RailIcon {
+                svgPath: root.expanded
+                         ? "M11 17l-5-5 5-5 M18 17l-5-5 5-5"
+                         : "M6 17l5-5-5-5 M13 17l5-5-5-5"
+                icolor: expandBtnMa.containsMouse ? "#2e8a76" : "#59626d"
                 anchors.centerIn: parent
-                text: root.expanded ? "⟨" : "⟩"
-                font.pixelSize: 13; color: "#59626d"
             }
             MouseArea {
                 id: expandBtnMa

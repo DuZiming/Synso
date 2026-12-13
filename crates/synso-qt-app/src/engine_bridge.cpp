@@ -15,6 +15,15 @@
 #include <QtConcurrent/QtConcurrent>
 #ifdef Q_OS_WIN
 #include <windows.h>
+// 反馈轮16#2:音频解码层。MCI 只认 waveaudio/mpegvideo 设备,ogg/m4a/
+// aac/flac 一律打不开、部分机器连 mp3 都开不了;Media Foundation 是现代
+// 解码管线(mp3/aac/m4a/flac/wav/wma 系统自带,ogg/opus 走已装的媒体
+// 扩展),CoCreateInstance 激活,零 Qt 依赖。
+#include <mfapi.h>
+#include <mfmediaengine.h>
+#include <atomic>
+#pragma comment(lib, "mfplat.lib")
+#pragma comment(lib, "mfuuid.lib")   // CLSID_MFMediaEngineClassFactory
 #endif
 
 // 反馈轮7#1:后台进程直接 requestActivate 会被 Windows 前台锁拒绝——
@@ -41,59 +50,136 @@ void EngineBridge::forceForeground(QObject* win) {
 #endif
 }
 
-// 反馈轮13#5:系统 MCI 单流音频。alias 固定 synsoaudio——open 新文件
-// 前先 close,天然实现"点 B 时 A 停"。
-// 反馈轮14#3:open 不再写死 type mpegvideo——MCI 按扩展名自动选设备
-// (wav→waveaudio, mp3→mpegvideo),写死会在部分机器上 wav 打不开,
-// 表现就是"点播放没反应"。失败路径补 qWarning,下次有据可查。
+// 反馈轮13#5→16#2:单流音频。底层从 MCI(winmm)换成 Media
+// Foundation:MCI 只认 waveaudio/mpegvideo 设备,ogg/m4a/aac/flac
+// 打不开、部分机器 mp3 也开不了;MF 走系统解码器覆盖面完整。
+// 交互契约不变:换曲=停旧播新,单流,失败发 audioPlayFailed。
+// 反馈轮15#5 语义保留:audioResume 返回是否真恢复了暂停中的流。
+#ifdef Q_OS_WIN
 namespace {
-bool mciSend(const wchar_t* cmd) {
-    return mciSendStringW(cmd, nullptr, 0, nullptr) == 0;
+// MF 的事件回调对象(引擎持有;引用计数原子,回调线程是 MF 工作线程)。
+// 只做排队转发——绝不在 MF 线程碰 Qt 对象。
+class SynsoMfNotify : public IMFMediaEngineNotify {
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == __uuidof(IUnknown) ||
+            riid == __uuidof(IMFMediaEngineNotify)) {
+            *ppv = static_cast<IMFMediaEngineNotify*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return ++m_refs; }
+    STDMETHODIMP_(ULONG) Release() override {
+        const ULONG n = --m_refs;
+        if (n == 0) delete this;
+        return n;
+    }
+    STDMETHODIMP EventNotify(DWORD event, DWORD_PTR param1, DWORD) override {
+        if (auto* obj = EngineBridge::instance()) {
+            const quint32 ev = event;
+            const quintptr p1 = param1;
+            // 以 obj 为上下文排队:obj 若已销毁,调用自动作废
+            QMetaObject::invokeMethod(obj, [obj, ev, p1]() {
+                obj->mfEvent(ev, p1);
+            }, Qt::QueuedConnection);
+        }
+        return S_OK;
+    }
+private:
+    std::atomic<ULONG> m_refs{1};
+};
 }
-QString mciStatus() {
-    wchar_t buf[64] = {0};
-    mciSendStringW(L"status synsoaudio mode", buf, 64, nullptr);
-    return QString::fromWCharArray(buf);
-}
-}
+#endif
 
 void EngineBridge::audioPlay(const QString& path) {
-    mciSend(L"close synsoaudio");
-    const QString cmd = QStringLiteral("open \"") + path + QStringLiteral("\" alias synsoaudio");
-    if (!mciSend(reinterpret_cast<const wchar_t*>(cmd.utf16()))) {
-        wchar_t err[128] = {0};
-        mciGetErrorStringW(mciSendStringW(reinterpret_cast<const wchar_t*>(cmd.utf16()), nullptr, 0, nullptr), err, 128);
-        qWarning() << "MCI open failed:" << path << "err:" << QString::fromWCharArray(err);
-        // 反馈轮15#5:m4a/ogg 等系统 MCI 不吃的格式,打开即失败——上报
-        // QML 把"当前播放"状态清掉,按钮不再假绿;绝不能静默落回
-        // 上一首能播的(m_audioPath 不动)。
+    if (!ensureMfEngine()) {
+        qWarning() << "MF engine unavailable, cannot play:" << path;
         emit audioPlayFailed(path);
         return;
     }
     m_audioPath = path;
-    if (!mciSend(L"play synsoaudio")) {
-        qWarning() << "MCI play failed:" << path;
+    // 本地文件走 file:/// URL(QUrl 负责中文/空格的百分号转义);
+    // SetSource 即切源(旧流停),Play 隐含 Load。
+    const QString url = QUrl::fromLocalFile(path).toString();
+    BSTR src = SysAllocStringLen(reinterpret_cast<const OLECHAR*>(url.utf16()),
+                                 UINT(url.length()));
+    HRESULT hr = m_mfEngine->SetSource(src);
+    SysFreeString(src);
+    if (SUCCEEDED(hr)) hr = m_mfEngine->Play();
+    if (FAILED(hr)) {
+        // 同步失败(参数/引擎态);解码器缺失等异步失败走 ERROR 事件
+        qWarning() << "MF play failed:" << path << "hr:" << Qt::hex << uint(hr);
         emit audioPlayFailed(path);
     }
 }
 
-void EngineBridge::audioPause()   { mciSend(L"pause synsoaudio"); }
-// 反馈轮14#3:播完(stopped)或设备不在时,resume 是空操作——补拉
-// m_audioPath 重新 open+play,听完再点一次按钮能从头再播。
-// 反馈轮15#5:返回是否真的 resume 了(false = 没有暂停中的流,由
-// QML 决定重播哪一首——不能在这里猜 m_audioPath,那会在点开一个
-// 播不了的格式后"播了上一首能播的")。
+void EngineBridge::audioPause() {
+    if (m_mfEngine) m_mfEngine->Pause();
+}
+
+// 暂停中的流 → Play 恢复,返回 true;没有暂停流(播完/没在播)返回
+// false,由 QML 决定重播哪首——不在这里猜 m_audioPath。
 bool EngineBridge::audioResume() {
-    if (mciStatus().compare(QStringLiteral("paused"), Qt::CaseInsensitive) == 0) {
-        mciSend(L"resume synsoaudio");
+    if (m_mfEngine && m_mfEngine->IsPaused()) {
+        m_mfEngine->Play();
         return true;
     }
     return false;
 }
-void EngineBridge::audioStop()    { mciSend(L"close synsoaudio"); m_audioPath.clear(); }
+
+void EngineBridge::audioStop() {
+    if (m_mfEngine) {
+        m_mfEngine->Shutdown();   // 停回调、断管线
+        m_mfEngine->Release();
+        m_mfEngine = nullptr;     // 下次 audioPlay 重建
+    }
+    m_audioPath.clear();
+}
 
 bool EngineBridge::audioIsPlaying() {
-    return mciStatus().compare(QStringLiteral("playing"), Qt::CaseInsensitive) == 0;
+    // 无 IsPlaying:未暂停且未播完 = 在播(或正在起播,按钮指示够用)
+    return m_mfEngine && !m_mfEngine->IsPaused() && !m_mfEngine->IsEnded();
+}
+
+// 懒建 MF 引擎(MFStartup 一次 + 类工厂 CreateInstance)。事件回调经
+// MF_MEDIA_ENGINE_CALLBACK 属性挂上;flags=0(异步事件投递)。
+bool EngineBridge::ensureMfEngine() {
+#ifdef Q_OS_WIN
+    if (m_mfEngine) return true;
+    static const bool mfUp = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_FULL));
+    if (!mfUp) return false;
+    IMFAttributes* attrs = nullptr;
+    if (FAILED(MFCreateAttributes(&attrs, 1))) return false;
+    attrs->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, new SynsoMfNotify());
+    IMFMediaEngineClassFactory* factory = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr,
+                                  CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+    if (SUCCEEDED(hr)) {
+        IMFMediaEngine* engine = nullptr;
+        hr = factory->CreateInstance(0, attrs, &engine);
+        if (SUCCEEDED(hr)) m_mfEngine = engine;
+        factory->Release();
+    }
+    attrs->Release();
+    return SUCCEEDED(hr);
+#else
+    return false;
+#endif
+}
+
+// MF 事件在 GUI 线程的处理(只关心失败;播完由 audioIsPlaying 轮询自然
+// 回落,QML 250ms 轮询已覆盖)。
+void EngineBridge::mfEvent(quint32 event, quintptr param1) {
+    if (!m_mfEngine) return;
+    if (event == MF_MEDIA_ENGINE_EVENT_ERROR) {
+        qWarning() << "MF audio error:" << Qt::hex << uint(param1)
+                   << "on" << m_audioPath;
+        if (!m_audioPath.isEmpty()) emit audioPlayFailed(m_audioPath);
+    }
 }
 
 static EngineBridge* s_instance = nullptr;
@@ -107,6 +193,7 @@ EngineBridge::EngineBridge(QObject* parent) : QObject(parent) {
 }
 
 EngineBridge::~EngineBridge() {
+    audioStop();   // MF 引擎先 Shutdown(退出时不留活动音频管线)
     if (m_handle) {
         synso_engine_close(m_handle);
         m_handle = nullptr;
@@ -197,10 +284,24 @@ QString EngineBridge::capacityTreeJson(const QString& rootPath, int depth) {
     return result;
 }
 
+// 反馈轮16#5:library_stats 要拿 store 锁,而全盘扫描的 scan_cycle
+// 从头到尾持有 store 锁(走完整个卷才放)——同步调用会让 GUI 线程
+// 在扫描期间整个冻住:点"开始扫描"后 30 秒内状态栏定时器一触发,
+// 窗口就"未响应"。异步化(同 r15#9 volumeListAsync 的套路):工作
+// 线程取数,结果排队回 GUI 线程再写 m_stats、发 statsChanged。
+// 在飞去重:上一次没回来就跳过(定时器 30s 一跳,堆积无意义)。
 void EngineBridge::refreshStats() {
     if (!m_handle) return;
-    m_stats = synso_library_stats(m_handle);
-    emit statsChanged();
+    if (m_statsBusy.exchange(true)) return;
+    SynsoEngineHandle* h = m_handle;
+    (void)QtConcurrent::run([this, h]() {
+        const SynsoLibraryStatsC st = synso_library_stats(h);
+        QMetaObject::invokeMethod(this, [this, st]() {
+            m_stats = st;
+            m_statsBusy.store(false);
+            emit statsChanged();
+        }, Qt::QueuedConnection);
+    });
 }
 
 QString EngineBridge::volumeListJson() {
@@ -321,6 +422,8 @@ void EngineBridge::onRustEvent(int32_t type, const char* payload) {
             obj->refreshStats();
             break;
         case 2: // scan-failed
+            // 反馈轮16#5:不再只打日志——上抛信号,QML 给可见反馈
+            emit obj->scanFailed(json["message"].toString());
             qWarning() << "Scan failed:" << json["message"].toString();
             break;
         case 3: // fs-changed (consumed by Rust, shouldn't reach here)

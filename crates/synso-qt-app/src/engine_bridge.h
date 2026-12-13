@@ -2,11 +2,14 @@
 #include <QObject>
 #include <QString>
 #include <QList>
+#include <atomic>
 #include "synso_ffi.h"
 
 // EngineBridge: the single C++ wrapper over the Rust FFI.
 // Owns the engine handle; receives Rust events on a background thread
 // and re-emits them as Qt signals on the main thread (via QueuedConnection).
+
+struct IMFMediaEngine;   // mfmediaengine.h(仅在 cpp 引入,头文件不拉 Windows 头)
 
 class EngineBridge : public QObject {
     Q_OBJECT
@@ -114,25 +117,32 @@ public:
     // requestActivate 会被 Windows 拒绝——键盘输入因此落不进输入框。
     Q_INVOKABLE void forceForeground(QObject* win);
 
-    // 反馈轮13#5:系统 MCI(winmm)单流音频——本机 Qt 未装 multimedia
-    // 模块,MCI 零新增依赖且走系统解码器。换曲=停旧播新。
-    // 反馈轮15#5:audioResume 返回是否真的恢复了暂停中的流(false=
-    // 没有暂停流,由 QML 决定重播哪首);打开/播放失败发
-    // audioPlayFailed(path),QML 清状态——m4a/ogg 这类 MCI 不支持的
-    // 格式不再"播了上一首能播的"。
+    // 反馈轮13#5:单流音频(反馈轮16#2 起底层为 Media Foundation,
+    // 本机 Qt 未装 multimedia 模块,MF 走系统解码器:mp3/aac/m4a/
+    // flac/wav/wma 开箱,ogg/opus 视系统已装的媒体扩展)。换曲=停旧
+    // 播新;打开/播放失败发 audioPlayFailed(path),QML 清"当前播放"
+    // 状态——不再"播了上一首能播的"。
     Q_INVOKABLE void audioPlay(const QString& path);
     Q_INVOKABLE void audioPause();
     Q_INVOKABLE bool audioResume();
     Q_INVOKABLE void audioStop();
     Q_INVOKABLE bool audioIsPlaying();
 
+    // MF 引擎懒建(音频首播时);MF 工作线程事件排队回 GUI 线程的入口
+    // (由 cpp 内的 IMFMediaEngineNotify 通知对象调用)。
+    bool ensureMfEngine();
+    void mfEvent(quint32 event, quintptr param1);
+
 signals:
     void statsChanged();
     void scanFinished(qint64 files, qint64 dirs);
     void scanProgress(qint64 done, qint64 total);
+    /// 反馈轮16#5:扫描失败此前只 qWarning(用户全然不知,还以为点了
+    /// 没反应)——补发信号,QML 给出可见的失败文案。
+    void scanFailed(const QString& message);
     void dedupFinished(qint64 groups);
     void filesChanged();
-    /// MCI open/play 失败(格式不支持等)——QML 清"当前播放"状态。
+    /// 音频 open/play 失败(格式不支持等)——QML 清"当前播放"状态。
     void audioPlayFailed(const QString& path);
     /// 异步卷列表(反馈轮15#9)就绪,payload 同 volumeListJson。
     void volumeListReady(const QString& json);
@@ -150,4 +160,8 @@ private:
     QString m_diskMapJson;          // async-filled, see diskMapJson()
     QString m_audioPath;            // 反馈轮14#3:resume 兜底重开用
     bool m_diskMapFetched = false;
+    // 反馈轮16#5:refreshStats 异步化后的在飞标记(防定时器堆积)
+    std::atomic<bool> m_statsBusy{false};
+    // 反馈轮16#2:Media Foundation 引擎(懒建,Shutdown 后置空重建)
+    IMFMediaEngine* m_mfEngine = nullptr;
 };
