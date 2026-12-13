@@ -103,6 +103,9 @@ pub struct Settings {
     pub autostart: bool,
     /// Globset exclusion patterns (see `crate::scanner::ScanOptions`).
     pub exclusions: Vec<String>,
+    /// 反馈轮19#3:白名单(包含优先)——命中即压过黑名单与云目录
+    /// 内置规则(回收站除外,永不放行)。
+    pub inclusions: Vec<String>,
     /// Volumes to index (mount paths); empty = all fixed local volumes.
     pub volumes: Vec<String>,
     /// Global hotkey spelling, e.g. `"Ctrl+;"`.
@@ -141,6 +144,7 @@ impl Default for Settings {
             lang: DEFAULT_LANG.to_owned(),
             autostart: true,
             exclusions: Vec::new(),
+            inclusions: Vec::new(),
             volumes: Vec::new(),
             shortcut: DEFAULT_SHORTCUT.to_owned(),
             first_run_done: false,
@@ -191,6 +195,7 @@ pub fn load(store: &Store) -> Settings {
             })
             .unwrap_or(true),
         exclusions: read_list(store, "exclusions"),
+        inclusions: read_list(store, "inclusions"),
         volumes: read_list(store, "volumes"),
         shortcut: read(store, "shortcut").unwrap_or_else(|| DEFAULT_SHORTCUT.to_owned()),
         first_run_done: read(store, "first_run_done")
@@ -256,6 +261,7 @@ pub fn save(store: &Store, settings: &Settings) -> Result<()> {
         if settings.autostart { "1" } else { "0" },
     )?;
     write_list(store, "exclusions", &settings.exclusions)?;
+    write_list(store, "inclusions", &settings.inclusions)?;
     write_list(store, "volumes", &settings.volumes)?;
     store.set_meta(&format!("{KEY_PREFIX}shortcut"), &settings.shortcut)?;
     store.set_meta(

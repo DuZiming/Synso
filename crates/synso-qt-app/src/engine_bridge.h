@@ -81,10 +81,11 @@ public:
     // Settings round-trip (Task 1's synso_settings_get/set; the JSON is
     // the core Settings serde shape). set returns 0=ok 1=bad JSON
     // 2=store error -1=bad handle. Scan scope applies live for the NEXT
-    // scan (volumes/exclusions newline-joined).
+    // scan (volumes/exclusions/inclusions newline-joined).
     Q_INVOKABLE QString settingsGetJson();
     Q_INVOKABLE int settingsSetJson(const QString& json);
-    Q_INVOKABLE int applyScanOptions(const QString& volumesNl, const QString& exclusionsNl);
+    Q_INVOKABLE int applyScanOptions(const QString& volumesNl, const QString& exclusionsNl,
+                                     const QString& inclusionsNl);
 
     // Quick-search window support: the engine's query parse as JSON
     // (modifier chips), and open/reveal/copy keyed by file id (absolute

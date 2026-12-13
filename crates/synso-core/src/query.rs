@@ -982,6 +982,7 @@ mod tests {
             db,
             EngineOptions {
                 volumes: vec![root.to_string_lossy().into_owned()],
+                inclusions: Vec::new(),
                 exclusions: Vec::new(),
             },
         )

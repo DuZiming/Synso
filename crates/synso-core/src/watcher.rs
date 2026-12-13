@@ -170,7 +170,7 @@ struct Ctx {
     /// change). Removals don't need it: a deleted file's id stops being
     /// reachable, so its cache entry merely occupies budget until TTL.
     on_upserted_ids: UpsertHook,
-    matcher: GlobSet,
+    matcher: crate::scanner::ScanMatcher,
     /// Watch roots, in the spelling the watches were registered with (so
     /// `strip_prefix` on event paths always succeeds).
     roots: Vec<PathBuf>,
@@ -328,13 +328,14 @@ impl Watcher {
     pub fn start(
         roots: &[String],
         exclusions: &[String],
+        inclusions: &[String],
         db_path: &Path,
         store: Arc<Mutex<Store>>,
         hot: Arc<RwLock<HotIndex>>,
         subscribers: Arc<Mutex<Vec<Sender<EngineEvent>>>>,
         on_upserted_ids: UpsertHook,
     ) -> Result<Watcher> {
-        let matcher = scanner::build_matcher(exclusions)?;
+        let matcher = scanner::build_matcher(exclusions, inclusions)?;
         let (event_tx, event_rx) = unbounded();
         let (stop_tx, stop_rx) = unbounded::<()>();
         let mut fs_watcher: RecommendedWatcher =
@@ -915,6 +916,7 @@ mod tests {
             db,
             EngineOptions {
                 volumes: vec![root.to_string_lossy().into_owned()],
+                inclusions: Vec::new(),
                 exclusions,
             },
         )

@@ -73,6 +73,7 @@ static constexpr auto qt_meta_stringdata_ZN12EngineBridgeE = QtMocHelpers::strin
     "applyScanOptions",
     "volumesNl",
     "exclusionsNl",
+    "inclusionsNl",
     "parsePreview",
     "query",
     "quickOpen",
@@ -110,7 +111,7 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
        0,       // classname
        0,    0, // classinfo
       33,   14, // methods
-       8,  287, // properties
+       8,  289, // properties
        0,    0, // enums/sets
        0,    0, // constructors
        0,       // flags
@@ -137,21 +138,21 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
       29,    0,  249,    2, 0x02,   35 /* Public */,
       30,    0,  250,    2, 0x02,   36 /* Public */,
       31,    1,  251,    2, 0x02,   37 /* Public */,
-      32,    2,  254,    2, 0x02,   39 /* Public */,
-      35,    1,  259,    2, 0x02,   42 /* Public */,
-      37,    1,  262,    2, 0x02,   44 /* Public */,
-      39,    1,  265,    2, 0x02,   46 /* Public */,
-      40,    1,  268,    2, 0x02,   48 /* Public */,
-      41,    0,  271,    2, 0x02,   50 /* Public */,
-      42,    0,  272,    2, 0x02,   51 /* Public */,
-      43,    1,  273,    2, 0x02,   52 /* Public */,
-      44,    0,  276,    2, 0x02,   54 /* Public */,
-      45,    1,  277,    2, 0x02,   55 /* Public */,
-      47,    1,  280,    2, 0x02,   57 /* Public */,
-      48,    0,  283,    2, 0x02,   59 /* Public */,
-      49,    0,  284,    2, 0x02,   60 /* Public */,
-      50,    0,  285,    2, 0x02,   61 /* Public */,
-      51,    0,  286,    2, 0x02,   62 /* Public */,
+      32,    3,  254,    2, 0x02,   39 /* Public */,
+      36,    1,  261,    2, 0x02,   43 /* Public */,
+      38,    1,  264,    2, 0x02,   45 /* Public */,
+      40,    1,  267,    2, 0x02,   47 /* Public */,
+      41,    1,  270,    2, 0x02,   49 /* Public */,
+      42,    0,  273,    2, 0x02,   51 /* Public */,
+      43,    0,  274,    2, 0x02,   52 /* Public */,
+      44,    1,  275,    2, 0x02,   53 /* Public */,
+      45,    0,  278,    2, 0x02,   55 /* Public */,
+      46,    1,  279,    2, 0x02,   56 /* Public */,
+      48,    1,  282,    2, 0x02,   58 /* Public */,
+      49,    0,  285,    2, 0x02,   60 /* Public */,
+      50,    0,  286,    2, 0x02,   61 /* Public */,
+      51,    0,  287,    2, 0x02,   62 /* Public */,
+      52,    0,  288,    2, 0x02,   63 /* Public */,
 
  // signals: parameters
     QMetaType::Void,
@@ -174,16 +175,16 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
     QMetaType::Void,
     QMetaType::QString,
     QMetaType::Int, QMetaType::QString,   17,
-    QMetaType::Int, QMetaType::QString, QMetaType::QString,   33,   34,
-    QMetaType::QString, QMetaType::QString,   36,
-    QMetaType::Void, QMetaType::LongLong,   38,
-    QMetaType::Void, QMetaType::LongLong,   38,
-    QMetaType::Void, QMetaType::LongLong,   38,
+    QMetaType::Int, QMetaType::QString, QMetaType::QString, QMetaType::QString,   33,   34,   35,
+    QMetaType::QString, QMetaType::QString,   37,
+    QMetaType::Void, QMetaType::LongLong,   39,
+    QMetaType::Void, QMetaType::LongLong,   39,
+    QMetaType::Void, QMetaType::LongLong,   39,
     QMetaType::Void,
     0x80000000 | 23,
-    0x80000000 | 23, QMetaType::QString,   36,
+    0x80000000 | 23, QMetaType::QString,   37,
     QMetaType::QString,
-    QMetaType::Void, QMetaType::QObjectStar,   46,
+    QMetaType::Void, QMetaType::QObjectStar,   47,
     QMetaType::Void, QMetaType::QString,   15,
     QMetaType::Void,
     QMetaType::Bool,
@@ -191,14 +192,14 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
     QMetaType::Bool,
 
  // properties: name, type, flags, notifyId, revision
-      52, QMetaType::LongLong, 0x00015001, uint(0), 0,
       53, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      54, QMetaType::QString, 0x00015001, uint(0), 0,
+      54, QMetaType::LongLong, 0x00015001, uint(0), 0,
       55, QMetaType::QString, 0x00015001, uint(0), 0,
       56, QMetaType::QString, 0x00015001, uint(0), 0,
-      57, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      57, QMetaType::QString, 0x00015001, uint(0), 0,
       58, QMetaType::LongLong, 0x00015001, uint(0), 0,
       59, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      60, QMetaType::LongLong, 0x00015001, uint(0), 0,
 
        0        // eod
 };
@@ -280,6 +281,7 @@ Q_CONSTINIT const QMetaObject EngineBridge::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<int, std::false_type>,
         QtPrivate::TypeAndForceComplete<const QString &, std::false_type>,
         QtPrivate::TypeAndForceComplete<const QString &, std::false_type>,
+        QtPrivate::TypeAndForceComplete<const QString &, std::false_type>,
         // method 'parsePreview'
         QtPrivate::TypeAndForceComplete<QString, std::false_type>,
         QtPrivate::TypeAndForceComplete<const QString &, std::false_type>,
@@ -347,7 +349,7 @@ void EngineBridge::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id
             if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
         case 17: { int _r = _t->settingsSetJson((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
             if (_a[0]) *reinterpret_cast< int*>(_a[0]) = std::move(_r); }  break;
-        case 18: { int _r = _t->applyScanOptions((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])));
+        case 18: { int _r = _t->applyScanOptions((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[3])));
             if (_a[0]) *reinterpret_cast< int*>(_a[0]) = std::move(_r); }  break;
         case 19: { QString _r = _t->parsePreview((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
             if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;

@@ -119,30 +119,72 @@ Rectangle {
     }
 
     // ── 反馈轮18#6:切页回来还原滚动位置 ──
-    // StackLayout 隐藏本页时,ListView 拆掉全部委托 → contentHeight 塌
-    // 0 → contentY 被拖回 0,回来就"回到顶部"。可见期间两个视图都在
-    // onContentYChanged 里随手记 savedScrollY;重新可见后等 contentHeight
-    // 长回来(模型分页数没丢,通常一拍即合)再把 contentY 放回去。
-    property real savedScrollY: 0
+    // ── 反馈轮19#2:升级为"按页面记忆" ──
+    // 轮18只存一个 savedScrollY:图片页滚到 5000 → 切到视频页(重置回
+    // 顶)→ 回图片页,还的是视频页的 0。现在按"类别+排序+搜索词"分键
+    // 存一张表:每个页面各自记各自的,切走再回来各回各位。
+    // 写入侧全部过 contentHeight 闸门——模型重置拆委托时 contentHeight
+    // 塌 0、contentY 被钳回 0,那次钳制"不是用户滚出来的",不记,才不会
+    // 把记住的位置冲掉。
+    property var savedScrollByScope: ({})
+    property string liveScrollKey: ""   // 当前正在记录位置的键
+    Component.onCompleted: liveScrollKey = scrollKey()
+    function scrollKey() {
+        if (fileModel.searchMode)
+            return fileModel.scopeJson + "|q:" + fileModel.query
+                 + "|" + fileModel.searchSortKey + ":" + (fileModel.searchSortDesc ? "d" : "a");
+        return fileModel.scopeJson + "|" + fileModel.sortKey + ":" + (fileModel.sortDesc ? "d" : "a");
+    }
+    // 记一拍当前位置(不查 visible;隐藏前一瞬的收尾保存用它)
+    function saveScrollSnapshot() {
+        var v = root.imageMode ? waterfall : listView;
+        if (v.contentHeight <= v.height + 8) return;   // 塌掉中的钳制不记
+        savedScrollByScope[liveScrollKey] = v.contentY;
+    }
+    function saveLiveScroll() { if (root.visible) saveScrollSnapshot() }
+    // 还原驱动:目标位置可能很深(几十屏),模型重置后只装了第一页——
+    // 每 50ms 喂一页(loadMore 只放宽可见行数,数据仍按需取,便宜),
+    // 内容长够再把 contentY 一次放过去。行数喂尽仍不够(文件变少了)
+    // 就落在底部,不空转。
     Timer {
         id: scrollRestore
         interval: 50
         repeat: true
+        property real targetY: 0
+        property int ticks: 0
         onTriggered: {
-            var v = root.imageMode ? waterfall : listView
-            if (root.savedScrollY <= 0 || v.contentHeight >= v.height + 8) {
-                v.contentY = Math.min(root.savedScrollY,
-                                      Math.max(0, v.contentHeight - v.height))
-                stop()
+            var v = root.imageMode ? waterfall : listView;
+            ticks++;
+            if (v.moving) return;                    // 拖拽中不还,等手松
+            if (targetY <= 0 || v.contentHeight >= targetY + v.height) {
+                v.contentY = Math.min(targetY,
+                                      Math.max(0, v.contentHeight - v.height));
+                stop();
+                return;
             }
+            var before = fileModel.rowCount();
+            fileModel.loadMore();
+            // 喂进了新页且没超次数上限 → 等下一拍看内容高度;喂不动了
+            // (全部行已在)直接落底部收工。
+            if (fileModel.rowCount() > before && ticks < 120) return;
+            v.contentY = Math.max(0, v.contentHeight - v.height);
+            stop();
         }
     }
+    function beginScrollRestore() {
+        // 页面隐藏期间发生的重置先不还——委托没实例化、contentHeight
+        // 恒为 0,还原会空转;重新可见时 onVisibleChanged 再启动。
+        if (!root.visible) return;
+        scrollRestore.targetY = savedScrollByScope[liveScrollKey] || 0;
+        scrollRestore.ticks = 0;
+        scrollRestore.restart();
+    }
     onVisibleChanged: {
-        // 隐藏时最后一记兜底(防 contentY 在同帧被钳制);可见时启动还原。
         if (visible) {
-            scrollRestore.restart()
+            beginScrollRestore()
         } else {
-            savedScrollY = imageMode ? waterfall.contentY : listView.contentY
+            // 隐藏时最后一记兜底(此时委托还没拆,contentY 仍是真值)
+            saveScrollSnapshot()
         }
     }
 
@@ -181,19 +223,33 @@ Rectangle {
         wfPosVersion++;
     }
 
-    // 反馈轮14#1:进图片页重置滚动位置再排;宽度和行数变化都触发重排
+    // 反馈轮14#1:进图片页重排;宽度和行数变化都触发重排
     // (totalCountChanged 兜底所有行到达路径:reset/insert/翻页)。
-    onImageModeChanged: if (imageMode) { waterfall.contentY = 0; wfRelayout() }
+    // 反馈轮19#2:不再手动 contentY=0——那一下会经 onContentYChanged
+    // 把"换键后"的旧高度闸门骗过、用 0 冲掉刚记住的位置;滚动位置
+    // 全权交给还原驱动(没有记忆时它落在 0,等效于从顶开始)。
+    onImageModeChanged: if (imageMode) wfRelayout()
     onWidthChanged: if (imageMode) wfRelayout()
     Connections {
         target: fileModel
         function onRowsInserted() { if (root.imageMode) root.wfRelayout() }
         function onTotalCountChanged() { if (root.imageMode) root.wfRelayout() }
+        // 反馈轮19#2:任何会触发 reload 的键先变——信号在 reload() 之前
+        // 发,此刻 contentY 还是旧页面的真值,先把旧位置记走再换键。
+        function onScopeJsonChanged() { root.saveScrollSnapshot(); root.liveScrollKey = root.scrollKey() }
+        function onQueryChanged() { root.saveScrollSnapshot(); root.liveScrollKey = root.scrollKey() }
+        function onSearchModeChanged() { root.saveScrollSnapshot(); root.liveScrollKey = root.scrollKey() }
+        function onSortKeyChanged() { root.saveScrollSnapshot(); root.liveScrollKey = root.scrollKey() }
+        function onSortDescChanged() { root.saveScrollSnapshot(); root.liveScrollKey = root.scrollKey() }
+        function onSearchSortKeyChanged() { root.saveScrollSnapshot(); root.liveScrollKey = root.scrollKey() }
+        function onSearchSortDescChanged() { root.saveScrollSnapshot(); root.liveScrollKey = root.scrollKey() }
         function onModelReset() {
             root.wfAspects = {};
             root.wfFailed = {};
             root.wfPos = {};
             if (root.imageMode) root.wfRelayout();
+            // 反馈轮19#2:换类别/换页回来,滚回各自记下的位置
+            root.beginScrollRestore();
         }
     }
 
@@ -437,10 +493,10 @@ Rectangle {
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 onContentYChanged: {
-                    // 反馈轮18#6:滚动位置随手记——列表页隐藏时 ListView
-                    // 会拆掉全部委托、contentHeight 塌到 0,把 contentY 拖回
-                    // 0(切页回来变顶部的根因)。可见期间持续记,回来再还。
-                    if (root.visible) root.savedScrollY = contentY;
+                    // 反馈轮18#6起随手记;反馈轮19#2 改按页面分键记
+                    // (保存函数自带 contentHeight 闸门:重置塌掉时的
+                    // 钳制不记,冲不掉记住的位置)。
+                    root.saveLiveScroll();
                     if (contentY + height > contentHeight - 320) {
                         fileModel.loadMore();
                     }
@@ -618,8 +674,8 @@ Rectangle {
                 // 反馈轮17#1:量化视口带(每 256px 一档)——nearView 的
                 // 重估从逐帧降到跨档;±800 余量远大于档宽,不会漏载。
                 root.wfViewBand = Math.floor(contentY / 256);
-                // 反馈轮18#6:滚动位置随手记(切页回来还原,见 listView)
-                if (root.visible) root.savedScrollY = contentY;
+                // 反馈轮19#2:滚动位置按页面分键随手记(见 listView)
+                root.saveLiveScroll();
                 // 反馈轮15#3:图片页预载边加大(图片解码贵,提前两屏拉行)
                 if (contentY + height > contentHeight - 600) {
                     fileModel.loadMore();
@@ -655,10 +711,9 @@ Rectangle {
                         height: root.wfCardH(index)
                         Behavior on x { enabled: !waterfall.moving; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
                         Behavior on y { enabled: !waterfall.moving; NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-                        z: wfMa.containsMouse || isSel ? 2 : 1
+                        z: isSel ? 2 : 1
 
                         readonly property bool isSel: listView.currentIndex === index
-                        readonly property real lift: isSel ? 6 : (wfMa.containsMouse ? 3 : 0)
 
                         // 视口 ±800px 才解码,滚远即卸载(反馈轮12#6;
                         // 反馈轮15#3 余量加大,翻页后新卡不至于先白后图)
@@ -672,102 +727,117 @@ Rectangle {
                             return yy > top - 800
                                 && yy < top + waterfall.height + 800;
                         }
-                        property bool loadFailed: false
                         property string imgSource: path
                             ? ("file:///" + String(path).replace(/\\/g, "/")) : ""
 
-                        // 底部阴影(选中/悬停时才出现,弱→强)
-                        Rectangle {
-                            x: 2; y: wfCell.lift / 2 + 4
-                            width: parent.width - 4
-                            height: parent.height - 4
-                            radius: 12
-                            color: "#1f2b33"
-                            opacity: wfCell.isSel ? 0.28 : (wfMa.containsMouse ? 0.14 : 0)
-                            Behavior on opacity { NumberAnimation { duration: 150 } }
-                        }
-
-                        // 卡片本体
-                        Rectangle {
-                            id: wfCard
-                            anchors.fill: parent
-                            radius: 10
-                            color: "#ffffff"
-                            border.width: wfCell.isSel ? 2 : 1
-                            border.color: wfCell.isSel ? "#2e8a76"
-                                     : (wfMa.containsMouse ? "#9cc3b6" : "#e8ecf1")
-                            clip: true
-
-                            transform: Translate { y: -wfCell.lift }
-
-                            Image {
-                                id: wfImg
+                        // 卡片完整内容(阴影 + 本体 + 交互),由下方 Loader
+                        // 按需实例化。声明在委托 Item 里(资源子对象,不会
+                        // 被直接实例化),index/path/wfCell 照常可见——放
+                        // Repeater 层会撞上它的 delegate 默认属性。
+                        // 反馈轮19#1:离视口的卡只留一个轻壳(位置+nearView),
+                        // 阴影/边框/图片/交互全部按需实例化、滚远销毁。滚动
+                        // 加载几千行后不再越来越卡(旧实现 Repeater 全量
+                        // 常驻,每行一堆绑定和绘制节点,数量线性涨)。
+                        Component {
+                            id: wfCardComponent
+                            Item {
+                                id: wfCardBody
                                 anchors.fill: parent
-                                anchors.margins: 2
-                                fillMode: Image.PreserveAspectFit
-                                asynchronous: true
-                                // 反馈轮17#1:开 Qt 像素图缓存——回滚再滚
-                                // 不重解码(sourceSize 已限宽,单图缓存
-                                // 代价是 220px 缩略,不是原图)。
-                                cache: true
-                                sourceSize.width: Math.round(root.wfCardWidth)
-                                source: wfCell.nearView ? wfCell.imgSource : ""
-                                onStatusChanged: {
-                                    if (status === Image.Ready && implicitWidth > 0) {
-                                        // 反馈轮15#2:只存纵横比,高度由
-                                        // wfCardH 推导(见根级注释)。
-                                        var a = implicitHeight / implicitWidth;
-                                        var old = root.wfAspects[index];
-                                        if (old === undefined || Math.abs(old - a) > 0.01) {
-                                            root.wfAspects[index] = a;
-                                            // 反馈轮16#1:var 内容突变不通知,
-                                            // bump 版本号让 height 绑定重算
-                                            root.wfSizeVersion++;
-                                            // 反馈轮17#1:重排防抖(120ms)——
-                                            // 逐图全表重排是滚动卡顿主源
-                                            wfLayoutDebounce.restart();
+                                readonly property bool isSel: wfCell.isSel
+                                readonly property real lift: isSel ? 6 : (wfMa.containsMouse ? 3 : 0)
+
+                                // 底部阴影(选中/悬停时才出现,弱→强)
+                                Rectangle {
+                                    x: 2; y: wfCardBody.lift / 2 + 4
+                                    width: wfCardBody.width - 4
+                                    height: wfCardBody.height - 4
+                                    radius: 12
+                                    color: "#1f2b33"
+                                    opacity: wfCardBody.isSel ? 0.28 : (wfMa.containsMouse ? 0.14 : 0)
+                                    Behavior on opacity { NumberAnimation { duration: 150 } }
+                                }
+
+                                // 卡片本体
+                                Rectangle {
+                                    id: wfCard
+                                    anchors.fill: parent
+                                    radius: 10
+                                    color: "#ffffff"
+                                    border.width: wfCardBody.isSel ? 2 : 1
+                                    border.color: wfCardBody.isSel ? "#2e8a76"
+                                             : (wfMa.containsMouse ? "#9cc3b6" : "#e8ecf1")
+                                    clip: true
+
+                                    transform: Translate { y: -wfCardBody.lift }
+
+                                    Image {
+                                        id: wfImg
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        fillMode: Image.PreserveAspectFit
+                                        asynchronous: true
+                                        // 反馈轮17#1:开 Qt 像素图缓存——回滚再滚
+                                        // 不重解码(sourceSize 已限宽,单图缓存
+                                        // 代价是 220px 缩略,不是原图)。
+                                        cache: true
+                                        sourceSize.width: Math.round(root.wfCardWidth)
+                                        source: wfCell.imgSource
+                                        onStatusChanged: {
+                                            if (status === Image.Ready && implicitWidth > 0) {
+                                                // 反馈轮15#2:只存纵横比,高度由
+                                                // wfCardH 推导(见根级注释)。
+                                                var a = implicitHeight / implicitWidth;
+                                                var old = root.wfAspects[index];
+                                                if (old === undefined || Math.abs(old - a) > 0.01) {
+                                                    root.wfAspects[index] = a;
+                                                    // 反馈轮16#1:var 内容突变不通知,
+                                                    // bump 版本号让 height 绑定重算
+                                                    root.wfSizeVersion++;
+                                                    // 反馈轮17#1:重排防抖(120ms)——
+                                                    // 逐图全表重排是滚动卡顿主源
+                                                    wfLayoutDebounce.restart();
+                                                }
+                                            } else if (status === Image.Error) {
+                                                // 反馈轮18#4:解码失败(文件已删/
+                                                // 伪图片扩展名)不再留 × 占位卡——
+                                                // 标记后防抖重排,整卡从流里消失,
+                                                // 索引等下次扫描自愈。
+                                                if (!root.wfFailed[index]) {
+                                                    root.wfFailed[index] = true;
+                                                    wfLayoutDebounce.restart();
+                                                }
+                                            }
                                         }
-                                    } else if (status === Image.Error) {
-                                        // 反馈轮18#4:解码失败(文件已删/
-                                        // 伪图片扩展名)不再留 × 占位卡——
-                                        // 标记后防抖重排,整卡从流里消失,
-                                        // 索引等下次扫描自愈。
-                                        wfCell.loadFailed = true;
-                                        if (!root.wfFailed[index]) {
-                                            root.wfFailed[index] = true;
-                                            wfLayoutDebounce.restart();
+                                    }
+
+                                    // 加载中的浅灰提示块
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: 44; height: 44; radius: 22
+                                        color: "#f0f3f6"
+                                        visible: wfImg.status !== Image.Ready
+                                        BusyIndicator {
+                                            anchors.centerIn: parent
+                                            running: visible
+                                            implicitWidth: 26; implicitHeight: 26
                                         }
                                     }
                                 }
-                            }
 
-                            // 加载中的浅灰提示块(解码失败显示终态图标)
-                            Rectangle {
-                                anchors.centerIn: parent
-                                width: 44; height: 44; radius: 22
-                                color: "#f0f3f6"
-                                visible: wfImg.status !== Image.Ready && !wfCell.loadFailed
-                                BusyIndicator {
-                                    anchors.centerIn: parent
-                                    running: visible
-                                    implicitWidth: 26; implicitHeight: 26
+                                MouseArea {
+                                    id: wfMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: listView.currentIndex = index
                                 }
-                            }
-                            Text {
-                                anchors.centerIn: parent
-                                visible: wfCell.loadFailed
-                                text: "×"
-                                font.pixelSize: 22
-                                color: "#c6ccd6"
                             }
                         }
 
-                        MouseArea {
-                            id: wfMa
+                        Loader {
                             anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: listView.currentIndex = index
+                            active: wfCell.visible && wfCell.nearView
+                            sourceComponent: wfCardComponent
                         }
                     }
                 }

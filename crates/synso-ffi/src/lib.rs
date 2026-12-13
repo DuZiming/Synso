@@ -677,14 +677,16 @@ pub extern "C" fn synso_settings_set(handle: *mut EngineHandle, settings_json: *
     }
 }
 
-/// Live-applies the scan scope: newline-separated volume mount paths and
-/// exclusion globs (empty volumes list = all fixed volumes). Takes effect
-/// on the NEXT scan. `0` ok, `2` engine error, `-1` bad handle.
+/// Live-applies the scan scope: newline-separated volume mount paths,
+/// exclusion globs and whitelist globs (empty volumes list = all fixed
+/// volumes). Takes effect on the NEXT scan. `0` ok, `2` engine error,
+/// `-1` bad handle.
 #[no_mangle]
 pub extern "C" fn synso_set_scan_options(
     handle: *mut EngineHandle,
     volumes_nl: *const c_char,
     exclusions_nl: *const c_char,
+    inclusions_nl: *const c_char,
 ) -> i32 {
     if handle.is_null() {
         return -1;
@@ -700,10 +702,11 @@ pub extern "C" fn synso_set_scan_options(
             .filter(|s| !s.is_empty())
             .collect()
     };
-    match unsafe { &*handle }
-        .engine
-        .set_scan_options(split_nl(volumes_nl), split_nl(exclusions_nl))
-    {
+    match unsafe { &*handle }.engine.set_scan_options(
+        split_nl(volumes_nl),
+        split_nl(exclusions_nl),
+        split_nl(inclusions_nl),
+    ) {
         Ok(()) => 0,
         Err(_) => 2,
     }

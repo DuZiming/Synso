@@ -343,10 +343,12 @@ int EngineBridge::settingsSetJson(const QString& json) {
     return synso_settings_set(m_handle, json.toUtf8().constData());
 }
 
-int EngineBridge::applyScanOptions(const QString& volumesNl, const QString& exclusionsNl) {
+int EngineBridge::applyScanOptions(const QString& volumesNl, const QString& exclusionsNl,
+                                   const QString& inclusionsNl) {
     if (!m_handle) return -1;
     return synso_set_scan_options(m_handle, volumesNl.toUtf8().constData(),
-                                  exclusionsNl.toUtf8().constData());
+                                  exclusionsNl.toUtf8().constData(),
+                                  inclusionsNl.toUtf8().constData());
 }
 
 // ── Quick-search window support ──

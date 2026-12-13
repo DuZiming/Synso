@@ -112,17 +112,21 @@ Rectangle {
                 }
             }
 
-            // Name
-            Text {
+            // Name(反馈轮19#4:可选中文本——鼠标划选后 Ctrl+C 复制,
+            // 方便把文件名/路径发给别人。Text 没有选择能力,值列一律
+            // 用只读 TextEdit 承载,视觉与原 Text 一致)
+            TextEdit {
                 Layout.fillWidth: true
                 text: dName
+                readOnly: true
+                selectByMouse: true
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.WrapAnywhere
                 font.pixelSize: 12; font.bold: true
-                elide: Text.ElideMiddle
-                wrapMode: Text.WrapAnywhere
-                maximumLineCount: 2
+                color: "#2b323c"
             }
 
-            // Info rows
+            // Info rows(反馈轮19#4:值列全部可划选复制)
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
@@ -130,19 +134,33 @@ Rectangle {
                 rowSpacing: 5
 
                 Text { text: "大小"; font.pixelSize: 11; color: "#8b95a0" }
-                Text { text: dSize; font.pixelSize: 11; color: "#2b323c" }
+                TextEdit {
+                    text: dSize; font.pixelSize: 11; color: "#2b323c"
+                    readOnly: true; selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                }
 
                 Text { text: "路径"; font.pixelSize: 11; color: "#8b95a0" }
-                Text {
+                TextEdit {
                     text: dPath; font.pixelSize: 10; color: "#59626d"
-                    wrapMode: Text.WrapAnywhere; Layout.maximumWidth: 140
+                    wrapMode: TextEdit.WrapAnywhere; Layout.maximumWidth: 140
+                    readOnly: true; selectByMouse: true
+                    textFormat: TextEdit.PlainText
                 }
 
                 Text { text: "创建时间"; font.pixelSize: 11; color: "#8b95a0" }
-                Text { text: dCtime; font.pixelSize: 11; color: "#2b323c" }
+                TextEdit {
+                    text: dCtime; font.pixelSize: 11; color: "#2b323c"
+                    readOnly: true; selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                }
 
                 Text { text: "修改时间"; font.pixelSize: 11; color: "#8b95a0" }
-                Text { text: dTime; font.pixelSize: 11; color: "#2b323c" }
+                TextEdit {
+                    text: dTime; font.pixelSize: 11; color: "#2b323c"
+                    readOnly: true; selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                }
             }
 
             // Tags placeholder

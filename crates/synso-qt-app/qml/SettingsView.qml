@@ -3,7 +3,8 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // SettingsView: scan/dedup triggers, language, dedup gear, index
-// volumes, exclusion rules — persisted through the engine's settings
+// volumes, blacklist/whitelist path rules (反馈轮19#3:内置排除规则置顶
+// 只读展示;白名单优先于黑名单) — persisted through the engine's settings
 // (read-modify-write the full Settings JSON so other fields survive)
 // plus the live scan-scope apply. Language/gear persist for their
 // consumers (Qt i18n is the B2 closing round; gear takes effect on the
@@ -39,8 +40,26 @@ Rectangle {
         gearBox.currentIndex = gear === "gentle" ? 0 : (gear === "turbo" ? 2 : 1);
 
         exclModel.clear();
+        // 反馈轮19#3:引擎内置的排除规则置顶展示(不可移除,引擎侧
+        // 硬规则,不进 settings.exclusions——存一份会在下次规则演化时
+        // 变成可删的旧条目)。
+        var builtins = [
+            { rule: "$Recycle.Bin",     note: "回收站(永不索引)" },
+            { rule: "WPSDrive",         note: "WPS 云盘" },
+            { rule: "WPS Cloud Files",  note: "WPS 云文件" },
+            { rule: "OneDrive",         note: "OneDrive 同步" },
+            { rule: "iCloudDrive",      note: "iCloud 同步" }
+        ];
+        for (var b = 0; b < builtins.length; b++)
+            exclModel.append({ rule: builtins[b].rule, note: builtins[b].note, builtin: true });
         var ex = root.settings.exclusions || [];
-        for (var j = 0; j < ex.length; j++) exclModel.append({rule: ex[j]});
+        for (var j = 0; j < ex.length; j++)
+            exclModel.append({ rule: ex[j], note: "", builtin: false });
+
+        // 反馈轮19#3:白名单(命中的路径优先于黑名单收录;回收站除外)
+        inclModel.clear();
+        var inc = root.settings.inclusions || [];
+        for (var k = 0; k < inc.length; k++) inclModel.append({ rule: inc[k] });
         statusText.text = "";
     }
 
@@ -90,9 +109,16 @@ Rectangle {
         // list means every fixed volume. Keep the all-checked spelling.
         root.settings.volumes = allChecked ? [] : vols;
 
+        // 反馈轮19#3:内置展示行(builtin)不落盘——引擎侧常开;
+        // 只把用户自己加的黑名单条目存进 settings.exclusions。
         var ex = [];
-        for (var j = 0; j < exclModel.count; j++) ex.push(exclModel.get(j).rule);
+        for (var j = 0; j < exclModel.count; j++)
+            if (!exclModel.get(j).builtin) ex.push(exclModel.get(j).rule);
         root.settings.exclusions = ex;
+
+        var inc = [];
+        for (var k = 0; k < inclModel.count; k++) inc.push(inclModel.get(k).rule);
+        root.settings.inclusions = inc;
 
         var rc = bridge.settingsSetJson(JSON.stringify(root.settings));
         if (rc !== 0) {
@@ -101,22 +127,31 @@ Rectangle {
             return;
         }
         var exclNl = ex.join("\n");
+        var inclNl = inc.join("\n");
         var volNl = (allChecked || vols.length === 0) ? "" : vols.join("\n");
-        var rc2 = bridge.applyScanOptions(volNl, exclNl);
+        var rc2 = bridge.applyScanOptions(volNl, exclNl, inclNl);
         if (rc2 !== 0) {
             statusText.color = "#c9825f";
             statusText.text = "扫描范围应用失败";
             return;
         }
         statusText.color = "#2e8a76";
-        statusText.text = "已保存(扫描范围自下次扫描生效;查重档位自下次查重生效)";
+        statusText.text = "已保存(黑/白名单自下次扫描生效;查重档位自下次查重生效)";
     }
 
     function addRule() {
         var t = exclInput.text.trim();
         if (t === "") return;
-        exclModel.append({rule: t});
+        exclModel.append({ rule: t, note: "", builtin: false });
         exclInput.text = "";
+    }
+
+    // 反馈轮19#3:白名单添加(与黑名单同款交互)
+    function addInclRule() {
+        var t = inclInput.text.trim();
+        if (t === "") return;
+        inclModel.append({ rule: t });
+        inclInput.text = "";
     }
 
     Component.onCompleted: loadSettings()
@@ -155,10 +190,22 @@ Rectangle {
         }
     }
 
-    ColumnLayout {
+    // 反馈轮19#3:黑/白名单两节加进来后内容超一屏——整页套 Flickable
+    // 垂直可滚(此前内容刚好一屏,直接铺 Column)。
+    Flickable {
         anchors.fill: parent
-        anchors.margins: 20
-        spacing: 12
+        contentWidth: width
+        contentHeight: settingsCol.implicitHeight + 40
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        ColumnLayout {
+            id: settingsCol
+            x: 20
+            y: 20
+            width: parent.width - 40
+            spacing: 12
 
         RowLayout {
             Layout.fillWidth: true
@@ -264,15 +311,15 @@ Rectangle {
             }
         }
 
-        // ── Exclusion rules ──
-        Text { text: "排除规则(glob,如 *.tmp、node_modules)"; font.pixelSize: 13 }
+        // ── Blacklist(反馈轮19#3:更名黑名单,内置规则置顶只读) ──
+        Text { text: "黑名单(不索引的路径/名称;glob,如 *.tmp、node_modules)"; font.pixelSize: 13 }
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
             AppTextField {
                 id: exclInput
                 Layout.fillWidth: true
-                placeholderText: "输入规则后添加…"
+                placeholderText: "输入路径或规则后添加…"
                 font.pixelSize: 11
                 onAccepted: root.addRule()
             }
@@ -295,7 +342,89 @@ Rectangle {
                 width: exclView.width
                 height: 26
                 radius: 6
-                color: "#f8f9fa"
+                // 反馈轮19#3:内置规则淡底色 + 徽标,和用户条目区分
+                color: model.builtin ? "#eef2f6" : "#f8f9fa"
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 4
+                    spacing: 8
+
+                    Rectangle {
+                        visible: model.builtin
+                        width: builtinTag.implicitWidth + 12
+                        height: 16
+                        radius: 8
+                        color: "#dfe8f0"
+                        Text {
+                            id: builtinTag
+                            anchors.centerIn: parent
+                            text: "内置"
+                            font.pixelSize: 9
+                            color: "#5f7183"
+                        }
+                    }
+                    Text {
+                        text: model.rule
+                        font.pixelSize: 11
+                        font.family: "Consolas"
+                        elide: Text.ElideMiddle
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        // 内置行的用途说明(用户条目为空)
+                        visible: model.note !== ""
+                        text: model.note
+                        font.pixelSize: 10
+                        color: "#8b95a0"
+                    }
+                    ToolButton {
+                        // 反馈轮19#3:内置规则不可移除——引擎硬规则
+                        visible: !model.builtin
+                        text: "×"
+                        font.pixelSize: 12
+                        onClicked: exclModel.remove(index)
+                    }
+                }
+            }
+        }
+
+        // ── Whitelist(反馈轮19#3 新增) ──
+        Text {
+            text: "白名单(命中的路径优先于黑名单收录;回收站除外)"
+            font.pixelSize: 13
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            AppTextField {
+                id: inclInput
+                Layout.fillWidth: true
+                placeholderText: "如 OneDrive、某项目目录名…"
+                font.pixelSize: 11
+                onAccepted: root.addInclRule()
+            }
+            AppButton {
+                text: "添加"
+                onClicked: root.addInclRule()
+            }
+        }
+
+        ListView {
+            id: inclView
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(96, inclModel.count * 28 + 8)
+            clip: true
+            spacing: 2
+            model: ListModel { id: inclModel }
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            delegate: Rectangle {
+                width: inclView.width
+                height: 26
+                radius: 6
+                color: "#f4faf6"
 
                 RowLayout {
                     anchors.fill: parent
@@ -312,7 +441,7 @@ Rectangle {
                     ToolButton {
                         text: "×"
                         font.pixelSize: 12
-                        onClicked: exclModel.remove(index)
+                        onClicked: inclModel.remove(index)
                     }
                 }
             }
@@ -330,7 +459,6 @@ Rectangle {
             elide: Text.ElideMiddle
             Layout.fillWidth: true
         }
-
-        Item { Layout.fillHeight: true }
+        }
     }
 }

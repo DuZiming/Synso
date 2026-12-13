@@ -104,11 +104,14 @@ use windows::Win32::System::Threading::{
 
 /// What the engine scans and what it skips. Empty `volumes` means "all
 /// fixed local volumes" (`crate::volumes::fixed_volumes`); `exclusions`
-/// are globset patterns as documented on `crate::scanner::ScanOptions`.
+/// are globset patterns as documented on `crate::scanner::ScanOptions`;
+/// `inclusions` (反馈轮19#3) are whitelist patterns that override the
+/// blacklist and the built-in cloud-dir rules.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EngineOptions {
     pub volumes: Vec<String>,
     pub exclusions: Vec<String>,
+    pub inclusions: Vec<String>,
 }
 
 /// Phase of a dedup run (Task 9). The engine walks `Idle -> Grouping ->
@@ -500,9 +503,23 @@ impl Engine {
             purge_recycle_bin_once(&mut store);
         }
         let hot = Arc::new(RwLock::new(HotIndex::cold()));
-        let scan_opts = ScanOptions {
-            roots: opts.volumes,
-            exclusions: opts.exclusions,
+        // 反馈轮19#3:启动即吃上持久化的排除/白名单——此前开引擎用
+        // 默认空规则,用户保存过的黑名单要等设置页再保存一次才生效。
+        // 显式传入的非空 EngineOptions 优先(embedder 明确表达意图),
+        // 否则回落到库里的 settings。
+        let scan_opts = {
+            let mut opts = ScanOptions {
+                roots: opts.volumes,
+                exclusions: opts.exclusions,
+                inclusions: opts.inclusions,
+            };
+            if opts.exclusions.is_empty() {
+                opts.exclusions = initial_settings.exclusions.clone();
+            }
+            if opts.inclusions.is_empty() {
+                opts.inclusions = initial_settings.inclusions.clone();
+            }
+            opts
         };
         let subscribers: Arc<Mutex<Vec<Sender<EngineEvent>>>> = Arc::new(Mutex::new(Vec::new()));
         let dedup = Arc::new(DedupShared {
@@ -677,9 +694,13 @@ impl Engine {
         if slot.is_some() {
             return Ok(());
         }
-        let (roots, exclusions) = {
+        let (roots, exclusions, inclusions) = {
             let opts = lock_unpoisoned(&self.scan_opts);
-            (effective_roots(&opts.roots), opts.exclusions.clone())
+            (
+                effective_roots(&opts.roots),
+                opts.exclusions.clone(),
+                opts.inclusions.clone(),
+            )
         };
         // Capture ONLY the tiers Arc (the engine itself is not Sync —
         // the cold reader's connection isn't shareable, and the closure
@@ -688,6 +709,7 @@ impl Engine {
         let watcher = Watcher::start(
             &roots,
             &exclusions,
+            &inclusions,
             &self.db_path,
             Arc::clone(&self.store),
             Arc::clone(&self.hot),
@@ -723,13 +745,19 @@ impl Engine {
     /// whole walk (exactly like a watcher batch), so this returns once
     /// any running scan finishes; the newly added roots' rows appear on
     /// the NEXT scan of them. Removed-root rows are gone immediately.
-    pub fn set_scan_options(&self, volumes: Vec<String>, exclusions: Vec<String>) -> Result<()> {
+    pub fn set_scan_options(
+        &self,
+        volumes: Vec<String>,
+        exclusions: Vec<String>,
+        inclusions: Vec<String>,
+    ) -> Result<()> {
         let new_opts = ScanOptions {
             roots: volumes,
             exclusions,
+            inclusions,
         };
         // Validate before mutating: a bad glob is a caller error.
-        scanner::build_matcher(&new_opts.exclusions)?;
+        scanner::build_matcher(&new_opts.exclusions, &new_opts.inclusions)?;
 
         // Stop the old watcher BEFORE the store lock: its apply thread
         // takes that lock, so joining while holding it could deadlock.
@@ -2369,6 +2397,7 @@ mod tests {
             .set_scan_options(
                 vec![root.to_string_lossy().into_owned()],
                 vec!["*.md".to_owned()],
+                Vec::new(),
             )
             .unwrap();
         engine.start_full_scan();
@@ -2415,6 +2444,7 @@ mod tests {
                     root_b.to_string_lossy().into_owned(),
                 ],
                 exclusions: Vec::new(),
+                inclusions: Vec::new(),
             },
         )
         .unwrap();
@@ -2426,7 +2456,11 @@ mod tests {
 
         // Drop root_b — no rescan needed.
         engine
-            .set_scan_options(vec![root_a.to_string_lossy().into_owned()], Vec::new())
+            .set_scan_options(
+                vec![root_a.to_string_lossy().into_owned()],
+                Vec::new(),
+                Vec::new(),
+            )
             .unwrap();
         assert_eq!(
             engine.search("other.txt", 0, 10).total,
@@ -2575,6 +2609,7 @@ mod tests {
             .set_scan_options(
                 vec![root.to_string_lossy().into_owned()],
                 vec!["[bad".to_owned()],
+                Vec::new(),
             )
             .expect_err("bad glob must fail");
         assert!(matches!(err, crate::SynsoError::InvalidPattern(_)));
@@ -2618,6 +2653,7 @@ mod tests {
             EngineOptions {
                 volumes: vec![root.to_string_lossy().into_owned()],
                 exclusions,
+                inclusions: Vec::new(),
             },
         )
         .unwrap()
@@ -4149,6 +4185,7 @@ mod tests {
                     vol_b.to_string_lossy().into_owned(),
                 ],
                 exclusions: Vec::new(),
+                inclusions: Vec::new(),
             },
         )
         .unwrap();

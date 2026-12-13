@@ -112,11 +112,14 @@ char* synso_settings_get(SynsoEngineHandle* handle);
 int32_t synso_settings_set(SynsoEngineHandle* handle, const char* settings_json);
 
 // ── Scan scope (live; applies on the next scan) ──
-// volumes/exclusions are newline-separated lists; empty volumes = all
-// fixed volumes. 0=ok, 2=engine error, -1=bad handle.
+// volumes/exclusions/inclusions are newline-separated lists; empty
+// volumes = all fixed volumes. inclusions (whitelist) overrides the
+// exclusions and the built-in cloud-dir rules. 0=ok, 2=engine error,
+// -1=bad handle.
 
 int32_t synso_set_scan_options(SynsoEngineHandle* handle,
-                               const char* volumes_nl, const char* exclusions_nl);
+                               const char* volumes_nl, const char* exclusions_nl,
+                               const char* inclusions_nl);
 
 // ── Volume list (status-bar popup / capacity map) ──
 // JSON array of {path,label,total_bytes,available_bytes,used_bytes,
