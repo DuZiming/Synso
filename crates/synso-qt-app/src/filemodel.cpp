@@ -214,6 +214,13 @@ void FileModel::applyLiveRead(const EngineBridge::IdsRead& read) {
                 // Same count: the rows are already exposed, re-seat their ids.
                 m_ids = ids;
             }
+            // 反馈轮22:行 → id 的对应关系到这一刻才成立(之前 idAt() 恒 0)。
+            // 它不是角色,这一步也没有结构信号——瀑布流的卡高按 id 查封面
+            // 比例,绑定在 id 落地前算过一次就停在默认比例上:第二次进视频
+            // 页时封面是现成的(同步就绪),比例记得比 id 落地还早,竖屏
+            // 视频的卡就全成了横屏。发个版本号让这类绑定重算。
+            ++m_idVersion;
+            emit idVersionChanged();
         }
     }
 
@@ -410,8 +417,18 @@ void FileModel::loadMore() {
 }
 
 qint64 FileModel::idAt(int row) const {
-    if (row < 0 || row >= m_ids.size()) return 0;
-    return m_ids[row];
+    if (row < 0) return 0;
+    if (row < m_ids.size()) return m_ids[row];
+    // 反馈轮22:序列还没被读取收编的那一小段窗口(刚重置后的头几百毫秒)。
+    // 行数据本来就从位置缓存来,缓存里每行带着自己的 id——直接给出去,
+    // 瀑布流一进页就按真实比例排布。不然要等异步读取落地(见 idVersion)
+    // 才重排一次:重进页面时整墙卡先横后竖跳一下。只对已暴露的行走这
+    // 条路,取的是视图本来就要取的那一页,不多打引擎。
+    if (searchMode() || row >= m_visible || row >= m_total) return 0;
+    ensureCached(row);
+    const int ci = row - m_cacheStart;
+    if (ci < 0 || ci >= m_cache.size()) return 0;
+    return m_cache[ci].id;
 }
 
 void FileModel::fetchPage(int offset, int limit) const {

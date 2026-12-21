@@ -33,6 +33,10 @@ class FileModel : public QAbstractListModel {
     // Entering a new search resets to relevance (B2 §10).
     Q_PROPERTY(int searchSortKey READ searchSortKey WRITE setSearchSortKey NOTIFY searchSortKeyChanged)
     Q_PROPERTY(bool searchSortDesc READ searchSortDesc WRITE setSearchSortDesc NOTIFY searchSortDescChanged)
+    // 反馈轮22:行 → 文件 id 的对应关系的版本号。重置之后 id 序列要等一次
+    // 异步读取才落地,在那之前 idAt() 恒为 0——它不是角色、落地时也没有
+    // 结构信号,依赖它的绑定无从得知该重算。序列每次被读取收编就 +1。
+    Q_PROPERTY(int idVersion READ idVersion NOTIFY idVersionChanged)
 
 public:
     enum Roles {
@@ -64,6 +68,7 @@ public:
     void setSearchSortKey(int key);
     bool searchSortDesc() const { return m_searchSortDesc; }
     void setSearchSortDesc(bool desc);
+    int idVersion() const { return m_idVersion; }
 
     // Detail data for the right panel (current selection)
     Q_INVOKABLE QVariant detailData(int row, const QString& role);
@@ -88,6 +93,7 @@ signals:
     void sortDescChanged();
     void searchSortKeyChanged();
     void searchSortDescChanged();
+    void idVersionChanged();
 
 private:
     void ensureCached(int row) const;
@@ -117,6 +123,7 @@ private:
     // Row → file id for [0, rowCount) in browse mode; empty right after a
     // reset until the first id read lands (rows still resolve positionally).
     QVector<qint64> m_ids;
+    int m_idVersion = 0;            // bumped + signalled whenever a read adopts m_ids
     // Index stamps of the last applied id read: the next poll answers
     // "unchanged" for free while they match. -1 = no stamp (always read).
     qint64 m_stampEpoch = -1;

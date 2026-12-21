@@ -267,6 +267,10 @@ Rectangle {
 
     function wfCardH(rowIdx) {
         wfSizeVersion;  // 依赖锚点:内容变了 bump 它,调用方绑定才重算
+        // 反馈轮22:行 → id 的对应关系落地(重置后异步读取收编)也要重算。
+        // idAt 不是角色、落地时没有信号:比例记得比它早的卡,高度绑定会
+        // 一直停在「id 未知」那一拍的默认比例上(重进视频页竖屏变横屏)。
+        fileModel.idVersion;
         // 反馈轮21#3:按文件 id 取比例(见 wfAspects 处注释)。id 尚未
         // 确认(0)的行一律用默认比例,不和别的行串。
         var id = fileModel.idAt(rowIdx);
@@ -352,6 +356,8 @@ Rectangle {
             if (root.galleryMode) root.wfRelayoutAnchored(false, start, end)
         }
         function onTotalCountChanged() { if (root.galleryMode) root.wfRelayout() }
+        // 反馈轮22:行 → id 落地后按真实比例重排(见 wfCardH 处注释)。
+        function onIdVersionChanged() { if (root.galleryMode) root.wfRelayout() }
         // 反馈轮19#2:任何会触发 reload 的键先变——信号在 reload() 之前
         // 发,此刻 contentY 还是旧页面的真值,先把旧位置记走再换键。
         function onScopeJsonChanged() { root.saveScrollSnapshot(); root.liveScrollKey = root.scrollKey() }
@@ -1081,26 +1087,8 @@ Rectangle {
                                         onStatusChanged: wfCardBody.promoteHover(this, wfCardBody.hoverFed)
                                     }
 
-                                    // 反馈轮21#2:全卡只有这一枚 ▶(居中圆标),封面到没到
-                                    // 都稳定在原处;预览一出画就隐藏,鼠标悬上去轻微放大。
-                                    // 旧实现是「右下角标 + 提供者占位图里的大三角」两处,
-                                    // 悬停换图时占位图还一帧帧往外冒——满屏三角形。
-                                    Rectangle {
-                                        visible: root.videoMode
-                                                 && !(wfCell.livePreview && wfCardBody.hoverFront >= 0)
-                                        anchors.centerIn: parent
-                                        width: 40; height: 40; radius: 20
-                                        color: "#99101418"
-                                        scale: wfMa.containsMouse ? 1.12 : 1
-                                        Behavior on scale { NumberAnimation { duration: 120 } }
-                                        Text {
-                                            anchors.centerIn: parent
-                                            anchors.horizontalCenterOffset: 2
-                                            text: "\u25b6"
-                                            font.pixelSize: 15
-                                            color: "#ffffff"
-                                        }
-                                    }
+                                    // 反馈轮22#3:卡面不再画播放按钮(轮21 加的居中圆标)
+                                    // ——鼠标停留 600ms 就自动播一段预览,用不着它。
 
                                     // 加载中的浅灰提示块(只给图片卡:视频卡的「加载中」
                                     // 就是上面那块深色底,转圈只会和换帧抢眼睛)
