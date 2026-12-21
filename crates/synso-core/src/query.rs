@@ -54,6 +54,8 @@ pub struct Hit {
     pub size: u64,
     /// Unix-epoch seconds.
     pub mtime: i64,
+    /// 创建时间, Unix-epoch seconds(反馈轮17#2)。
+    pub ctime: i64,
     /// Extension text (lowercase, no leading dot); empty for no extension.
     pub ext: String,
     pub is_dir: bool,
@@ -251,7 +253,82 @@ fn tighten_bound(
 /// while loading, and a cold index holds no data anyway.
 #[cfg(test)]
 pub(crate) fn run(hot: &HotIndex, text: &str, offset: u32, limit: u32, now: i64) -> SearchResult {
-    run_parsed(hot, &parse_query(text), offset, limit, now)
+    run_parsed(hot, &parse_query(text), None, offset, limit, now)
+}
+
+/// [`run_parsed`] with a total ordering instead of relevance: the FULL
+/// match set is collected (no ranked-head truncation — the head assumes
+/// relevance's order, which a size/mtime sort cannot honor) and sorted
+/// by `key` before paging. The middle set stays a bare `Vec<slot>`
+/// (8 bytes per hit); only the page materializes [`Hit`]s. An empty
+/// query collects on the dimension filters alone (the recent list's
+/// predicate), ordered by the requested key — mtime-desc mirrors the
+/// default recent behavior.
+pub(crate) fn run_sorted(
+    hot: &HotIndex,
+    q: &ParsedQuery,
+    scope: Option<&crate::browse::BrowseScope>,
+    key: crate::browse::BrowseSortKey,
+    desc: bool,
+    offset: u32,
+    limit: u32,
+    now: i64,
+) -> SearchResult {
+    if !hot.is_warm() {
+        return SearchResult::default();
+    }
+    let ext_id = match &q.ext {
+        Some(want) => match hot.ext_id_of(want) {
+            Some(id) => Some(id),
+            None => return SearchResult::default(),
+        },
+        None => None,
+    };
+    let path_filter = PathFilter::build(hot, &q.path_prefix);
+    let words: Vec<String> = q.text.split_whitespace().map(str::to_lowercase).collect();
+    let prepared: Vec<PreparedWord> = words.iter().map(|word| PreparedWord::new(word)).collect();
+
+    let mut total = 0u64;
+    let mut slots: Vec<usize> = Vec::new();
+    for slot in 0..hot.slot_count() {
+        if !passes_filters(hot, q, ext_id, &path_filter, slot) {
+            continue;
+        }
+        if let Some(sc) = scope {
+            if !crate::browse::slot_in_scope(hot, slot, sc) {
+                continue;
+            }
+        }
+        if !words.is_empty() && classify_words(hot, slot, &prepared).is_none() {
+            continue;
+        }
+        total += 1;
+        slots.push(slot);
+    }
+
+    // Whole-set sort by the key; slot asc is the deterministic
+    // tie-break in BOTH directions (desc flips only the primary axis).
+    let ord = |a: usize, b: usize| -> std::cmp::Ordering {
+        let primary = match key {
+            crate::browse::BrowseSortKey::Size => hot.size(a).cmp(&hot.size(b)),
+            crate::browse::BrowseSortKey::Mtime => hot.mtime(a).cmp(&hot.mtime(b)),
+            crate::browse::BrowseSortKey::Ctime => hot.ctime(a).cmp(&hot.ctime(b)),
+            crate::browse::BrowseSortKey::Name | crate::browse::BrowseSortKey::Path => {
+                hot.name_lower(a).cmp(hot.name_lower(b))
+            }
+            // "不排序" never reaches the sorted path (relevance mode
+            // serves it); keep the natural order if it ever does.
+            crate::browse::BrowseSortKey::None => std::cmp::Ordering::Equal,
+        };
+        let primary = if desc { primary.reverse() } else { primary };
+        primary.then(a.cmp(&b))
+    };
+    slots.sort_by(|&a, &b| ord(a, b));
+
+    SearchResult {
+        total,
+        hits: page(hot, &slots, offset, limit),
+    }
 }
 
 /// [`run`], over an already-parsed query. [`crate::engine::Engine::search_parsed`]
@@ -261,6 +338,7 @@ pub(crate) fn run(hot: &HotIndex, text: &str, offset: u32, limit: u32, now: i64)
 pub(crate) fn run_parsed(
     hot: &HotIndex,
     q: &ParsedQuery,
+    scope: Option<&crate::browse::BrowseScope>,
     offset: u32,
     limit: u32,
     now: i64,
@@ -286,14 +364,61 @@ pub(crate) fn run_parsed(
     // EVERY free-text word to hit the name or a pinyin key (AND).
     let words: Vec<String> = q.text.split_whitespace().map(str::to_lowercase).collect();
     let (total, ranked) = if words.is_empty() {
-        recent_slots(hot, q, ext_id, &path_filter, offset, limit)
+        recent_slots(hot, q, scope, ext_id, &path_filter, offset, limit)
     } else {
-        match_slots(hot, q, ext_id, &path_filter, &words, now, offset, limit)
+        match_slots(hot, q, scope, ext_id, &path_filter, &words, now, offset, limit)
     };
     SearchResult {
         total,
         hits: page(hot, &ranked, offset, limit),
     }
+}
+
+/// 反馈轮8#2:the rail's five per-type counts over the SEARCH match set —
+/// `run_parsed`'s filter chain (dimension predicates + free-text words),
+/// no ranking, no paging, one pass, five buckets. The rail badges swap to
+/// these while a query is live, so 全部/图片/… reflect the results, not
+/// the whole library.
+pub(crate) fn count_by_type(hot: &HotIndex, q: &ParsedQuery) -> [u64; 5] {
+    let mut out = [0u64; 5];
+    if !hot.is_warm() {
+        return out;
+    }
+    let ext_id = match &q.ext {
+        Some(want) => match hot.ext_id_of(want) {
+            Some(id) => Some(id),
+            None => return out,
+        },
+        None => None,
+    };
+    let path_filter = PathFilter::build(hot, &q.path_prefix);
+    let words: Vec<String> = q.text.split_whitespace().map(str::to_lowercase).collect();
+    let prepared: Vec<PreparedWord> = words.iter().map(|word| PreparedWord::new(word)).collect();
+    for slot in 0..hot.slot_count() {
+        if !passes_filters(hot, q, ext_id, &path_filter, slot) {
+            continue;
+        }
+        if !words.is_empty() && classify_words(hot, slot, &prepared).is_none() {
+            continue;
+        }
+        out[0] += 1;
+        // Same bucket logic as browse::slot_in_scope: ext id 0 (no
+        // extension) is the Other bucket.
+        let slot_ext = hot.ext_id(slot);
+        let kind = if slot_ext == 0 {
+            crate::browse::ExtKind::Other
+        } else {
+            crate::browse::ext_kind(hot.ext_of(slot_ext))
+        };
+        match kind {
+            crate::browse::ExtKind::Image => out[1] += 1,
+            crate::browse::ExtKind::Video => out[2] += 1,
+            crate::browse::ExtKind::Audio => out[3] += 1,
+            crate::browse::ExtKind::Doc => out[4] += 1,
+            crate::browse::ExtKind::Other => {}
+        }
+    }
+    out
 }
 
 /// The `path:` filter, prepared once per ranking pass. A needle WITH a
@@ -545,6 +670,7 @@ impl<'w> PreparedWord<'w> {
 fn match_slots(
     hot: &HotIndex,
     q: &ParsedQuery,
+    scope: Option<&crate::browse::BrowseScope>,
     ext_id: Option<i64>,
     path_filter: &PathFilter,
     words: &[String],
@@ -565,6 +691,11 @@ fn match_slots(
     for slot in 0..hot.slot_count() {
         if !passes_filters(hot, q, ext_id, path_filter, slot) {
             continue;
+        }
+        if let Some(sc) = scope {
+            if !crate::browse::slot_in_scope(hot, slot, sc) {
+                continue;
+            }
         }
         let Some(class) = classify_words(hot, slot, &prepared) else {
             continue;
@@ -664,6 +795,7 @@ struct Recent {
 fn recent_slots(
     hot: &HotIndex,
     q: &ParsedQuery,
+    scope: Option<&crate::browse::BrowseScope>,
     ext_id: Option<i64>,
     path_filter: &PathFilter,
     offset: u32,
@@ -676,6 +808,11 @@ fn recent_slots(
     for slot in 0..hot.slot_count() {
         if !passes_filters(hot, q, ext_id, path_filter, slot) {
             continue;
+        }
+        if let Some(sc) = scope {
+            if !crate::browse::slot_in_scope(hot, slot, sc) {
+                continue;
+            }
         }
         total += 1;
         insert_top_k(
@@ -719,6 +856,7 @@ pub(crate) fn hit_of(hot: &HotIndex, slot: usize) -> Hit {
         name: hot.name_original(slot).to_string(),
         size: hot.size(slot),
         mtime: hot.mtime(slot),
+        ctime: hot.ctime(slot),
         ext: hot.ext_of(hot.ext_id(slot)).to_string(),
         is_dir: hot.is_dir_entry(slot),
     }
@@ -844,6 +982,7 @@ mod tests {
             db,
             EngineOptions {
                 volumes: vec![root.to_string_lossy().into_owned()],
+                inclusions: Vec::new(),
                 exclusions: Vec::new(),
             },
         )

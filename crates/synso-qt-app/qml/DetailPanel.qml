@@ -3,31 +3,36 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // DetailPanel: right sidebar showing the selected file's metadata.
-// Glass-panel aesthetic with pin (collapse) button.
+// 反馈轮7#4:取消"固定/取消固定"两态——只留一个 X,点了关掉侧栏
+// 并清空列表选中(恢复到未弹出的样子)。
 
 Rectangle {
     id: root
     radius: 14
-    color: Qt.rgba(1, 1, 1, 0.75)
+    color: Qt.rgba(1, 1, 1, 0.78)
     border.color: "#e0e0e0"
     border.width: 1
 
+    // X 按下 → Main.qml 清 canvas.currentRow,面板随 visible 绑定收起
+    signal closeRequested()
+
     // Set from Main.qml when the FileCanvas selection changes
     property int selectedRow: -1
-    property bool pinned: true
 
     onSelectedRowChanged: updateDetail()
     onVisibleChanged: if (visible) updateDetail()
 
     function updateDetail() {
         if (selectedRow < 0 || !fileModel) {
-            dName = ""; dPath = ""; dSize = ""; dTime = ""; dDir = "";
+            dName = ""; dPath = ""; dSize = ""; dTime = ""; dCtime = ""; dDir = "";
             return;
         }
         dName = fileModel.detailData(selectedRow, "name").toString();
         dPath = fileModel.detailData(selectedRow, "path").toString();
         dSize = fileModel.detailData(selectedRow, "sizeText").toString();
         dTime = fileModel.detailData(selectedRow, "mtimeText").toString();
+        // 反馈轮17#2:详情栏补创建时间
+        dCtime = fileModel.detailData(selectedRow, "ctimeText").toString();
         dDir = fileModel.detailData(selectedRow, "dirPath").toString();
     }
 
@@ -35,17 +40,8 @@ Rectangle {
     property string dPath: ""
     property string dSize: ""
     property string dTime: ""
+    property string dCtime: ""
     property string dDir: ""
-
-    // ── Collapsed state (thin edge strip) ──
-    states: [
-        State {
-            name: "collapsed"
-            when: !pinned
-            PropertyChanges { target: contentCol; visible: false }
-            PropertyChanges { target: root; width: 18; color: Qt.rgba(1, 1, 1, 0.5); radius: 6 }
-        }
-    ]
 
     // ── Content ──
     ColumnLayout {
@@ -54,7 +50,7 @@ Rectangle {
         anchors.margins: 12
         spacing: 6
 
-        // Header + pin
+        // Header + close (反馈轮7#4:X 取代固定/取消固定)
         RowLayout {
             Layout.fillWidth: true
             Text {
@@ -62,13 +58,22 @@ Rectangle {
                 font.pixelSize: 13; font.bold: true
             }
             Item { Layout.fillWidth: true }
-            ToolButton {
-                text: root.pinned ? "📌" : "📌"
-                font.pixelSize: 10
-                opacity: root.pinned ? 1.0 : 0.4
-                onClicked: root.pinned = !root.pinned
-                ToolTip.visible: hovered
-                ToolTip.text: root.pinned ? "取消固定" : "固定面板"
+            Rectangle {
+                width: 22; height: 22; radius: 6
+                color: closeMa.containsMouse ? "#f0f0f0" : "transparent"
+                Text {
+                    anchors.centerIn: parent
+                    text: "✕"
+                    font.pixelSize: 11
+                    color: "#59626d"
+                }
+                MouseArea {
+                    id: closeMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.closeRequested()
+                }
             }
         }
 
@@ -107,17 +112,21 @@ Rectangle {
                 }
             }
 
-            // Name
-            Text {
+            // Name(反馈轮19#4:可选中文本——鼠标划选后 Ctrl+C 复制,
+            // 方便把文件名/路径发给别人。Text 没有选择能力,值列一律
+            // 用只读 TextEdit 承载,视觉与原 Text 一致)
+            TextEdit {
                 Layout.fillWidth: true
                 text: dName
+                readOnly: true
+                selectByMouse: true
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.WrapAnywhere
                 font.pixelSize: 12; font.bold: true
-                elide: Text.ElideMiddle
-                wrapMode: Text.WrapAnywhere
-                maximumLineCount: 2
+                color: "#2b323c"
             }
 
-            // Info rows
+            // Info rows(反馈轮19#4:值列全部可划选复制)
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
@@ -125,16 +134,33 @@ Rectangle {
                 rowSpacing: 5
 
                 Text { text: "大小"; font.pixelSize: 11; color: "#8b95a0" }
-                Text { text: dSize; font.pixelSize: 11; color: "#2b323c" }
+                TextEdit {
+                    text: dSize; font.pixelSize: 11; color: "#2b323c"
+                    readOnly: true; selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                }
 
                 Text { text: "路径"; font.pixelSize: 11; color: "#8b95a0" }
-                Text {
+                TextEdit {
                     text: dPath; font.pixelSize: 10; color: "#59626d"
-                    wrapMode: Text.WrapAnywhere; Layout.maximumWidth: 140
+                    wrapMode: TextEdit.WrapAnywhere; Layout.maximumWidth: 140
+                    readOnly: true; selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                }
+
+                Text { text: "创建时间"; font.pixelSize: 11; color: "#8b95a0" }
+                TextEdit {
+                    text: dCtime; font.pixelSize: 11; color: "#2b323c"
+                    readOnly: true; selectByMouse: true
+                    textFormat: TextEdit.PlainText
                 }
 
                 Text { text: "修改时间"; font.pixelSize: 11; color: "#8b95a0" }
-                Text { text: dTime; font.pixelSize: 11; color: "#2b323c" }
+                TextEdit {
+                    text: dTime; font.pixelSize: 11; color: "#2b323c"
+                    readOnly: true; selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                }
             }
 
             // Tags placeholder
@@ -148,19 +174,6 @@ Rectangle {
                 text: "文件夹 (即将上线)"
                 font.pixelSize: 10; color: "#c0c0c0"
             }
-        }
-    }
-
-    // ── Expand strip (visible when collapsed) ──
-    MouseArea {
-        anchors.fill: parent
-        visible: !root.pinned
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.pinned = true
-        Text {
-            anchors.centerIn: parent
-            text: "‹"
-            font.pixelSize: 14; color: "#8b95a0"
         }
     }
 }

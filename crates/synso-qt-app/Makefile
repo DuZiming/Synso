@@ -260,6 +260,7 @@ Makefile: synso-qt-app.pro C:\Qt\6.8.3\msvc2022_64\mkspecs\win32-msvc\qmake.conf
 		C:\Qt\6.8.3\msvc2022_64\mkspecs\features\resources.prf \
 		C:\Qt\6.8.3\msvc2022_64\mkspecs\features\moc.prf \
 		C:\Qt\6.8.3\msvc2022_64\mkspecs\features\win32\opengl.prf \
+		C:\Qt\6.8.3\msvc2022_64\mkspecs\features\uic.prf \
 		C:\Qt\6.8.3\msvc2022_64\mkspecs\features\qmake_use.prf \
 		C:\Qt\6.8.3\msvc2022_64\mkspecs\features\file_copies.prf \
 		C:\Qt\6.8.3\msvc2022_64\mkspecs\features\win32\windows.prf \
@@ -271,24 +272,28 @@ Makefile: synso-qt-app.pro C:\Qt\6.8.3\msvc2022_64\mkspecs\win32-msvc\qmake.conf
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6QuickControls2.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Quick.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6OpenGL.prl \
+		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Widgets.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Gui.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlMeta.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlModels.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlWorkerScript.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Qml.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Network.prl \
+		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Concurrent.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Core.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6EntryPoint.prl \
 		C:\Qt\6.8.3\msvc2022_64\mkspecs\features\build_pass.prf \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6QuickControls2d.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Quickd.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6OpenGLd.prl \
+		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Widgetsd.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Guid.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlMetad.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlModelsd.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlWorkerScriptd.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Qmld.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Networkd.prl \
+		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Concurrentd.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6Cored.prl \
 		C:\Qt\6.8.3\msvc2022_64\lib\Qt6EntryPointd.prl
 	$(QMAKE) -o Makefile synso-qt-app.pro
@@ -468,6 +473,7 @@ C:\Qt\6.8.3\msvc2022_64\mkspecs\features\resources_functions.prf:
 C:\Qt\6.8.3\msvc2022_64\mkspecs\features\resources.prf:
 C:\Qt\6.8.3\msvc2022_64\mkspecs\features\moc.prf:
 C:\Qt\6.8.3\msvc2022_64\mkspecs\features\win32\opengl.prf:
+C:\Qt\6.8.3\msvc2022_64\mkspecs\features\uic.prf:
 C:\Qt\6.8.3\msvc2022_64\mkspecs\features\qmake_use.prf:
 C:\Qt\6.8.3\msvc2022_64\mkspecs\features\file_copies.prf:
 C:\Qt\6.8.3\msvc2022_64\mkspecs\features\win32\windows.prf:
@@ -479,24 +485,28 @@ synso-qt-app.pro:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6QuickControls2.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6Quick.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6OpenGL.prl:
+C:\Qt\6.8.3\msvc2022_64\lib\Qt6Widgets.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6Gui.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlMeta.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlModels.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlWorkerScript.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6Qml.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6Network.prl:
+C:\Qt\6.8.3\msvc2022_64\lib\Qt6Concurrent.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6Core.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6EntryPoint.prl:
 C:\Qt\6.8.3\msvc2022_64\mkspecs\features\build_pass.prf:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6QuickControls2d.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6Quickd.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6OpenGLd.prl:
+C:\Qt\6.8.3\msvc2022_64\lib\Qt6Widgetsd.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6Guid.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlMetad.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlModelsd.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6QmlWorkerScriptd.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6Qmld.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6Networkd.prl:
+C:\Qt\6.8.3\msvc2022_64\lib\Qt6Concurrentd.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6Cored.prl:
 C:\Qt\6.8.3\msvc2022_64\lib\Qt6EntryPointd.prl:
 qmake: FORCE

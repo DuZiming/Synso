@@ -255,6 +255,7 @@ fn selftest() {
         &base.join("selftest.db"),
         EngineOptions {
             volumes: vec![base.to_string_lossy().into_owned()],
+            inclusions: Vec::new(),
             exclusions: Vec::new(),
         },
     )

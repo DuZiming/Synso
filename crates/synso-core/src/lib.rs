@@ -83,13 +83,15 @@ pub(crate) mod volumes;
 pub(crate) mod watcher;
 
 // The public facade: the ONLY surface embedders program against.
-pub use browse::{BrowseItem, BrowsePage, BrowseScope, BrowseSort, BrowseSortKey, ExtKind};
+pub use browse::{
+    BrowseItem, BrowsePage, BrowseScope, BrowseSort, BrowseSortKey, ExtKind, IdsStamp,
+};
 pub use dedup::{DedupPage, DedupState, DupeGroup};
 /// The fixed local volumes, under the name the first-run wizard consumes
 /// (`Task 13` facade ruling): a thin re-export of
 /// [`crate::volumes::fixed_volumes`].
 pub use dimensions::FileDetail;
-pub use engine::{DedupPhase, Engine, EngineEvent, EngineOptions, EngineStats, LibraryStats, VolumeOverlay};
+pub use engine::{DedupPhase, Engine, EngineEvent, EngineOptions, EngineStats, LibraryStats, NameGroup, NameGroupKind, NameGroupPage, VolumeOverlay};
 pub use hotindex::HotIndex;
 pub use model::{FileId, ParsedQuery};
 pub use pinyin::pinyin_keys;
@@ -108,7 +110,23 @@ pub use volumes::VolumeInfo;
 /// [`HotIndex::synthetic`].
 pub fn search_index(hot: &HotIndex, text: &str, offset: u32, limit: u32) -> SearchResult {
     let parsed = parse_query(text);
-    query::run_parsed(hot, &parsed, offset, limit, engine::unix_now())
+    query::run_parsed(hot, &parsed, None, offset, limit, engine::unix_now())
+}
+
+/// [`search_index`], column-sorted (wave-1 Task 5): the full match set
+/// totally ordered by `key` before paging, for the search view's
+/// size/mtime/name header sorts. Exposed for the same callers as
+/// [`search_index`] (embedders plus the perf harness).
+pub fn search_index_sorted(
+    hot: &HotIndex,
+    text: &str,
+    key: BrowseSortKey,
+    desc: bool,
+    offset: u32,
+    limit: u32,
+) -> SearchResult {
+    let parsed = parse_query(text);
+    query::run_sorted(hot, &parsed, None, key, desc, offset, limit, engine::unix_now())
 }
 
 /// Error type for all synso-core operations.

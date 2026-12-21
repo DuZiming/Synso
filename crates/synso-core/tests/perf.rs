@@ -249,6 +249,7 @@ fn perf_scan_throughput_100k() {
         &db.path().join("index.db"),
         EngineOptions {
             volumes: vec![fixture.to_string_lossy().into_owned()],
+            inclusions: Vec::new(),
             exclusions: Vec::new(),
         },
     )
@@ -336,6 +337,7 @@ fn perf_obs_churn_search_latency() {
         &tmp.path().join("index.db"),
         EngineOptions {
             volumes: vec![root.to_string_lossy().into_owned()],
+            inclusions: Vec::new(),
             exclusions: Vec::new(),
         },
     )
