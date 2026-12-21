@@ -624,6 +624,11 @@ pub struct HotIndex {
     is_dirs: Vec<bool>,
     /// Non-directory slot count, cached for O(1) stats.
     file_count: u64,
+    /// Sum of `sizes` over the non-directory slots — the status bar's
+    /// 总字节(反馈轮21)。它此前是 `library_stats` 里一条 store 锁下的
+    /// 全表 `SUM`,137 万行实测 4.3 秒,监听线程的每一批写入都得排在它
+    /// 后面;改为同 `file_count` 一样随 push / update / remove 增减。
+    total_bytes: u64,
     /// Directory-entry slot count (`files` rows with `is_dir = 1`, matching
     /// what `ScanStats::dirs` counts — not the `dirs`-table row count).
     dir_count: u64,
@@ -644,6 +649,16 @@ pub struct HotIndex {
     /// instances — a reload's fresh epoch is always ahead of the replaced
     /// index's, so no cross-instance collision is possible.
     epoch: u64,
+    /// Order epoch (反馈轮21#3): moves only on a mutation that can move a
+    /// row to another POSITION of a sorted enumeration — a slot landing,
+    /// a slot leaving, or a changed creation time. A content rewrite
+    /// (same dir + name, new size/mtime) moves `epoch` but not this one.
+    /// Live refresh re-sorts the shown order only when this moved (or, for
+    /// a size/mtime sort, when `epoch` moved) — an idle machine still
+    /// emits several change events a second (browser caches, logs), and
+    /// re-sorting a million-row scope per event is a standing background
+    /// load for a list that did not change.
+    order_epoch: u64,
 }
 
 /// Global, process-wide mutation epoch for [`HotIndex::epoch`] — shared by
@@ -803,6 +818,7 @@ impl HotIndex {
             hot.push(rec).expect("synthetic ids fit u32");
         }
         hot.epoch = next_epoch();
+        hot.order_epoch = hot.epoch;
         hot
     }
 
@@ -868,6 +884,7 @@ impl HotIndex {
             );
         }
         index.epoch = next_epoch();
+        index.order_epoch = index.epoch;
         Ok(index)
     }
 
@@ -934,6 +951,7 @@ impl HotIndex {
             self.dir_count += 1;
         } else {
             self.file_count += 1;
+            self.total_bytes = self.total_bytes.saturating_add(rec.size);
         }
         let slot = self.lower_refs.len();
         if (id32 as usize) >= self.slot_by_id.len() {
@@ -991,9 +1009,12 @@ impl HotIndex {
             }
         }
         if let Some(slot) = self.slot_of_id(rec.id) {
-            self.update_slot(slot, rec)?;
+            if self.update_slot(slot, rec)? {
+                self.order_epoch = next_epoch();
+            }
         } else {
             self.push(rec.clone())?;
+            self.order_epoch = next_epoch();
         }
         // One summary line per call for the 64 KiB skips (push and the
         // dir loop skip silently; the tally is the count).
@@ -1015,19 +1036,24 @@ impl HotIndex {
     /// An incoming name (or either pinyin key) beyond the 64 KiB ref guard
     /// skips the update entirely — counted by `put`, the slot keeps its
     /// old spelling, and the next wholesale reload re-decides the row.
-    fn update_slot(&mut self, slot: usize, rec: &FileRecord) -> Result<()> {
+    ///
+    /// Returns whether the update can re-seat the row in a sorted
+    /// enumeration (a flipped file/dir kind, or a changed creation time)
+    /// — the caller turns that into an `order_epoch` move. A plain
+    /// content rewrite (size/mtime) returns `false`.
+    fn update_slot(&mut self, slot: usize, rec: &FileRecord) -> Result<bool> {
         let lower = rec.name.to_lowercase();
         let Some(lower_ref) = self.put(&lower) else {
-            return Ok(());
+            return Ok(false);
         };
         let Some(orig_ref) = self.put(&rec.name) else {
-            return Ok(());
+            return Ok(false);
         };
         let py_full_ref = if rec.py_full == lower {
             lower_ref
         } else {
             let Some(r) = self.put(&rec.py_full) else {
-                return Ok(());
+                return Ok(false);
             };
             r
         };
@@ -1035,7 +1061,7 @@ impl HotIndex {
             lower_ref
         } else {
             let Some(r) = self.put(&rec.py_init) else {
-                return Ok(());
+                return Ok(false);
             };
             r
         };
@@ -1055,7 +1081,9 @@ impl HotIndex {
             .interned_bytes
             .saturating_sub(self.logical_bytes[slot] as u64)
             + logical;
-        if self.is_dirs[slot] != rec.is_dir {
+        // A flipped file/dir kind changes which scopes list the slot.
+        let flipped = self.is_dirs[slot] != rec.is_dir;
+        if flipped {
             self.is_dirs[slot] = rec.is_dir;
             if rec.is_dir {
                 self.dir_count += 1;
@@ -1082,6 +1110,15 @@ impl HotIndex {
         self.py_full_refs[slot] = py_full_ref;
         self.py_init_refs[slot] = py_init_ref;
         self.logical_bytes[slot] = logical as u32;
+        let reseat = flipped || self.ctimes[slot] != rec.ctime;
+        // Byte total off the still-intact old columns: whatever the slot
+        // was stops counting, whatever it becomes starts counting.
+        if !self.is_dirs[slot] {
+            self.total_bytes = self.total_bytes.saturating_sub(self.sizes[slot]);
+        }
+        if !rec.is_dir {
+            self.total_bytes = self.total_bytes.saturating_add(rec.size);
+        }
         self.sizes[slot] = rec.size;
         self.mtimes[slot] = rec.mtime;
         self.ctimes[slot] = rec.ctime;
@@ -1097,7 +1134,7 @@ impl HotIndex {
             self.slot_by_parent_name
                 .insert((new_h >> 32) as u32, slot as u32);
         }
-        Ok(())
+        Ok(reseat)
     }
 
     /// Incremental removal (watcher path, Task 8): deletes the slot whose
@@ -1115,11 +1152,17 @@ impl HotIndex {
         let removed = self.remove_slot(parent_id, name);
         let mut with_name: Vec<&str> = segments.to_vec();
         with_name.push(name);
-        if let Some(subtree_root) = self.resolve_dir(&with_name) {
-            self.purge_dir_rows(subtree_root);
-        }
-        if removed.is_some() {
+        let purged = match self.resolve_dir(&with_name) {
+            Some(subtree_root) => self.purge_dir_rows(subtree_root),
+            None => false,
+        };
+        // A purged subtree alone (the removed entry was an indexed
+        // directory whose own slot was already gone) still emptied slots:
+        // derived caches must hear about it too (反馈轮21#3: skipping the
+        // bump left a deleted directory's files inside a "fresh" order).
+        if removed.is_some() || purged {
             self.epoch = next_epoch();
+            self.order_epoch = next_epoch();
         }
         removed
     }
@@ -1150,7 +1193,7 @@ impl HotIndex {
     /// their slots would linger as phantoms. Per-entry budgets make a
     /// corrupt parent cycle terminate. Called only from
     /// [`HotIndex::remove_by_dir_name`].
-    fn purge_dir_rows(&mut self, root_id: FileId) {
+    fn purge_dir_rows(&mut self, root_id: FileId) -> bool {
         let doomed: Vec<FileId> = self
             .dirs
             .iter()
@@ -1178,7 +1221,7 @@ impl HotIndex {
             .map(|(id, _)| *id)
             .collect();
         if doomed.is_empty() {
-            return;
+            return false;
         }
         // Victim slots: those whose DIRECT parent is a doomed dir row (a
         // slot's parent is always one level up, so membership in the doomed
@@ -1200,6 +1243,7 @@ impl HotIndex {
                     .remove(&(entry.parent, name_hash(self.str_of(entry.name))));
             }
         }
+        true
     }
 
     /// Swap-removes the slot keyed by `(parent_id, name)` (exact name); see
@@ -1230,6 +1274,7 @@ impl HotIndex {
             self.dir_count = self.dir_count.saturating_sub(1);
         } else {
             self.file_count = self.file_count.saturating_sub(1);
+            self.total_bytes = self.total_bytes.saturating_sub(self.sizes[slot]);
         }
         self.interned_bytes = self
             .interned_bytes
@@ -1300,6 +1345,25 @@ impl HotIndex {
     /// Non-directory entries.
     pub fn file_count(&self) -> u64 {
         self.file_count
+    }
+
+    /// Bytes held by the non-directory entries (the `SUM(size) WHERE
+    /// is_dir = 0` of `Store::library_aggregates`, maintained incrementally
+    /// — 反馈轮21).
+    pub fn total_bytes(&self) -> u64 {
+        self.total_bytes
+    }
+
+    /// Newest mtime among the non-directory entries, `None` on an index
+    /// without files. One pass over two flat columns (~2ms at 1.4M slots) —
+    /// only the fallback for a library with no scan stamp ever reads it.
+    pub fn file_max_mtime(&self) -> Option<i64> {
+        self.mtimes
+            .iter()
+            .zip(&self.is_dirs)
+            .filter(|(_, is_dir)| !**is_dir)
+            .map(|(mtime, _)| *mtime)
+            .max()
     }
 
     /// Directory entries (`files` rows with `is_dir = 1`).
@@ -1531,6 +1595,13 @@ impl HotIndex {
     #[inline]
     pub fn epoch(&self) -> u64 {
         self.epoch
+    }
+
+    /// Current order epoch (see the `order_epoch` field): moves only on a
+    /// mutation that can re-seat a row in a sorted enumeration.
+    #[inline]
+    pub fn order_epoch(&self) -> u64 {
+        self.order_epoch
     }
 
     /// Total bytes held by the arenas: name lowercase + name original +
@@ -1955,6 +2026,77 @@ mod tests {
         assert_eq!(hot.id_of_path("docs/Alpha.TXT/memo.md"), None);
         assert_eq!(hot.id_of_path(&format!("docs{sep}inner")), None);
         assert_eq!(hot.id_of_path("docs"), None);
+    }
+
+    /// 反馈轮21:状态栏的「总字节 / 最新 mtime」改由热索引出数(不再拿
+    /// store 锁跑六遍全表扫)。字节合计只在非目录槽上累计,并随
+    /// 新增 / 改写 / 删除 / 文件目录互换保持精确;最新 mtime 只看文件槽。
+    #[test]
+    fn total_bytes_and_newest_mtime_track_every_mutation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&tmp.path().join("index.db")).unwrap();
+
+        let mut a = rec("a.txt", false);
+        a.size = 100;
+        a.mtime = 10;
+        store.upsert_file(&["docs"], &mut a).unwrap();
+        let mut dir = rec("inner", true);
+        dir.size = 7; // directory entries never count, whatever the record says
+        dir.mtime = 99;
+        store.upsert_file(&["docs"], &mut dir).unwrap();
+        let mut hot = HotIndex::load(&store).unwrap();
+        assert_eq!(hot.total_bytes(), 100);
+        assert_eq!(hot.file_max_mtime(), Some(10), "directory mtimes are not files");
+        // The running total must always equal the brute-force sum over the
+        // live slots — checked after every mutation below.
+        let brute = |hot: &HotIndex| {
+            (0..hot.slot_count())
+                .filter(|&slot| !hot.is_dir_entry(slot))
+                .map(|slot| hot.size(slot))
+                .sum::<u64>()
+        };
+        assert_eq!(hot.total_bytes(), brute(&hot));
+
+        // A new file lands: its bytes and mtime join the totals.
+        let mut b = rec("b.bin", false);
+        b.size = 25;
+        b.mtime = 30;
+        store.upsert_file(&["docs"], &mut b).unwrap();
+        hot.upsert_slot(&store, &b).unwrap();
+        assert_eq!(hot.total_bytes(), 125);
+        assert_eq!(hot.total_bytes(), brute(&hot));
+        assert_eq!(hot.file_max_mtime(), Some(30));
+
+        // The same row is rewritten with a new size and mtime: the total
+        // follows the delta, the max follows the newer stamp.
+        let mut b2 = rec("b.bin", false);
+        b2.size = 40;
+        b2.mtime = 50;
+        store.upsert_file(&["docs"], &mut b2).unwrap();
+        assert_eq!(b2.id, b.id);
+        hot.upsert_slot(&store, &b2).unwrap();
+        assert_eq!(hot.total_bytes(), 140);
+        assert_eq!(hot.total_bytes(), brute(&hot));
+        assert_eq!(hot.file_max_mtime(), Some(50));
+
+        // The max holder leaves: the max drops back to the newest
+        // survivor — a stale high-water mark must not survive it.
+        assert_eq!(hot.remove_by_dir_name(&["docs"], "b.bin"), Some(b.id));
+        assert_eq!(hot.total_bytes(), 100);
+        assert_eq!(hot.file_max_mtime(), Some(10));
+
+        // A file replaced by a directory of the same name: its bytes leave.
+        let mut swapped = rec("b.bin", true);
+        swapped.size = 1;
+        store.upsert_file(&["docs"], &mut swapped).unwrap();
+        hot.upsert_slot(&store, &swapped).unwrap();
+        assert_eq!(hot.total_bytes(), 100);
+        assert_eq!(hot.total_bytes(), brute(&hot));
+
+        // No files left → no newest file mtime at all.
+        assert_eq!(hot.remove_by_dir_name(&["docs"], "a.txt"), Some(a.id));
+        assert_eq!(hot.total_bytes(), 0);
+        assert_eq!(hot.file_max_mtime(), None);
     }
 
     /// Full incremental round-trip: upsert a brand-new row (new dir chain

@@ -408,7 +408,12 @@ impl Store {
     /// Library-shape aggregates for the status bar (v1 UI plan 1 · Task 4,
     /// consumed by `Engine::library_stats`): (files, dir entries, total
     /// file bytes, rows with a first/sampling hash, rows with a full
-    /// hash). One query over the files table — tens of ms at 1.8M rows.
+    /// hash). One query over the files table: SIX full passes — measured
+    /// 4.3s at 1.37M rows on the 408MB library that motivated 反馈轮21
+    /// (the "tens of ms" this doc used to promise was never true at that
+    /// size). Callers holding the store mutex for it stall every writer;
+    /// `Engine::library_stats` only pays it once, before the hot index
+    /// is warm.
     pub fn library_aggregates(
         &self,
     ) -> Result<(u64, u64, u64, u64, u64, Option<i64>)> {
@@ -900,6 +905,28 @@ pub(crate) fn delete_file_by_path_on(
         params![dir_id, name],
     )?;
     Ok(deleted as u64)
+}
+
+/// Whether the store already holds a `files` row for `dir_path + name`
+/// (反馈轮21). The watcher asks this BEFORE upserting a directory whose
+/// event is a plain modify: a row that is already there means the
+/// directory is indexed and only changed — its entries report their own
+/// events — while no row means this is its first appearance and the
+/// subtree must be walked. `false` for an unknown dir chain.
+pub(crate) fn file_row_exists_on(
+    conn: &Connection,
+    dir_path: &[&str],
+    name: &str,
+) -> Result<bool> {
+    let Some(dir_id) = find_dir(conn, dir_path)? else {
+        return Ok(false);
+    };
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM files WHERE dir = ?1 AND name = ?2)",
+        params![dir_id, name],
+        |row| row.get(0),
+    )?;
+    Ok(exists)
 }
 
 fn find_dir(conn: &Connection, segments: &[&str]) -> Result<Option<FileId>> {

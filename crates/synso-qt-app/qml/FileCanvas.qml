@@ -107,22 +107,35 @@ Rectangle {
 
     // 反馈轮20#2:视频瀑布流状态——封面帧/悬停帧到货 bump 版本换图;
     // wfHoverFileId 标记当前悬停卡,只有它的 URL 跟悬停帧版本走。
+    // 反馈轮21#2:封面改成「每张卡自己的版本号」(wfPosterVerById[id])。
+    // 旧实现一个全局 wfPosterVer:任何一张封面到货,全部卡片的 URL 都变
+    // → 整墙重取(异步,中间是空帧)= 滚动时一直在闪。wfPosterVer 只剩
+    // 「让绑定重估」的锚点,真正进 URL 的是本卡那一项——别的卡算出来
+    // 的字符串没变,QML 就不会重新取图。
     property int wfPosterVer: 0
+    property var wfPosterVerById: ({})   // fileId -> 本卡封面版本(0 = 还没到)
     property int wfFrameVer: 0
     property int wfHoverFileId: -1
     Connections {
         target: bridge
         function onVideoFrameReady(id, hover) {
-            if (hover) { if (id === root.wfHoverFileId) root.wfFrameVer++; }
-            else root.wfPosterVer++;
+            if (hover) {
+                if (id === root.wfHoverFileId) root.wfFrameVer++;
+            } else {
+                root.wfPosterVerById[id] = (root.wfPosterVerById[id] || 0) + 1;
+                root.wfPosterVer++;
+            }
         }
     }
     readonly property real wfCardWidth: 220    // 固定卡片宽
     readonly property real wfGap: 12
     // 未加载时的默认纵横比(见 galleryMode 处声明:视频 16:9 / 图片 1.25)
-    property var wfAspects: ({})   // row -> 图片纵横比 h/w
-    property var wfFailed: ({})    // 反馈轮18#4:row -> 图片加载失败(重排跳过不占位)
-    property var wfPos: ({})       // row -> {x, y}
+    // 反馈轮21#3:键从「行号」换成「文件 id」——实时刷新会在任何位置
+    // 增删行,行号会串位(删一行,后面所有卡都读到前一行的比例,整墙
+    // 卡高错乱);文件 id 不随行号变。
+    property var wfAspects: ({})   // fileId -> 图片纵横比 h/w
+    property var wfFailed: ({})    // 反馈轮18#4:fileId -> 图片加载失败(重排跳过不占位)
+    property var wfPos: ({})       // row -> {x, y}(纯排布输出,每次重排整体重算)
     property real wfUsedWidth: 0   // 实际铺用宽(居中偏移用)
     property real wfTotalHeight: 0
     property int wfPosVersion: 0
@@ -154,7 +167,42 @@ Rectangle {
     // 把记住的位置冲掉。
     property var savedScrollByScope: ({})
     property string liveScrollKey: ""   // 当前正在记录位置的键
-    Component.onCompleted: liveScrollKey = scrollKey()
+    // 反馈轮21#2:悬停预览的冒烟钩子(SYNSO_SMOKE_HOVER="行号,停留ms,延时ms",
+    // main.cpp 经上下文属性透传):延时后把瀑布流第 N 行的卡置为悬停态,
+    // 停留后移开——与鼠标走同一条路径(都调 wfCell.setHover)。自动化
+    // 环境注不进鼠标输入时(锁屏/会话无输入桌面)靠它验证悬停预览。
+    Component.onCompleted: {
+        liveScrollKey = scrollKey();
+        var spec = (typeof smokeHover !== "undefined") ? String(smokeHover) : "";
+        if (!spec) return;
+        var p = spec.split(",");
+        smokeHoverOn.row = parseInt(p[0], 10) || 0;
+        smokeHoverOn.holdMs = parseInt(p[1], 10) || 4000;
+        smokeHoverOn.interval = parseInt(p[2], 10) || 6000;
+        smokeHoverOn.start();
+    }
+    Timer {
+        id: smokeHoverOn
+        property int row: 0
+        property int holdMs: 4000
+        onTriggered: {
+            var cell = wfRepeater.itemAt(row);
+            if (!cell) { console.log("R21 smoke hover: no cell at row " + row); return; }
+            console.log("R21 smoke hover ON row=" + row + " id=" + cell.cardFileId
+                        + " w=" + cell.width + " h=" + cell.height);
+            smokeHoverOff.interval = holdMs;
+            smokeHoverOff.start();
+            cell.setHover(true);
+        }
+    }
+    Timer {
+        id: smokeHoverOff
+        onTriggered: {
+            var cell = wfRepeater.itemAt(smokeHoverOn.row);
+            console.log("R21 smoke hover OFF row=" + smokeHoverOn.row);
+            if (cell) cell.setHover(false);
+        }
+    }
     function scrollKey() {
         if (fileModel.searchMode)
             return fileModel.scopeJson + "|q:" + fileModel.query
@@ -219,7 +267,10 @@ Rectangle {
 
     function wfCardH(rowIdx) {
         wfSizeVersion;  // 依赖锚点:内容变了 bump 它,调用方绑定才重算
-        var a = wfAspects[rowIdx];
+        // 反馈轮21#3:按文件 id 取比例(见 wfAspects 处注释)。id 尚未
+        // 确认(0)的行一律用默认比例,不和别的行串。
+        var id = fileModel.idAt(rowIdx);
+        var a = id > 0 ? wfAspects[id] : undefined;
         if (a === undefined) a = wfDefAspect;
         // 反馈轮15#2/#3:细长图(色条/长截图,纵横比 1:50+)会把卡片撑到
         // 几千像素高——列高爆炸,后续卡片被推到远超视口之外,看起来就是
@@ -240,7 +291,8 @@ Rectangle {
             // 反馈轮18#4:加载失败的行不参与排布、不占位(委托的
             // visible 绑定看 wfPos,undefined 即整卡隐藏);索引等
             // 下次扫描自愈,页面不再留 × 占位卡。
-            if (wfFailed[i]) { wfPos[i] = undefined; continue; }
+            var fid = fileModel.idAt(i);
+            if (fid > 0 && wfFailed[fid]) { wfPos[i] = undefined; continue; }
             var col = 0;
             for (var k = 1; k < cols; k++) if (colH[k] < colH[col]) col = k;
             wfPos[i] = { x: wfGap + col * (wfCardWidth + wfGap), y: colH[col] };
@@ -252,6 +304,34 @@ Rectangle {
         wfPosVersion++;
     }
 
+    // 反馈轮21#3:实时增删行后重排,并把视口钉在原来那张卡上。
+    // 在视口上方插入 k 行,下方所有卡都被往下推——不补这一下,用户正
+    // 看着的内容会随每次文件落地而跳动。锚 = 顶边不低于视口上沿的
+    // 第一张卡:记它重排前的 y,重排后它挪到了 (anchor ± k) 行,两个
+    // y 之差就是 contentY 该补的量。停在顶部(contentY ≤ 0)不补:新
+    // 文件就该在眼前出现。
+    function wfRelayoutAnchored(inserted, start, end) {
+        var n = fileModel.rowCount();
+        var k = end - start + 1;
+        if (waterfall.contentY <= 0 || !inserted) {
+            // 删除:被删的卡就在锚上时锚本身没了——删行不补(内容上移
+            // 是删除的自然结果,硬补会把下面多出来的空白顶进视口)。
+            wfRelayout();
+            return;
+        }
+        var anchor = -1;
+        var probe = n - k;   // 重排前最后一行的下标
+        for (var r = 0; r <= probe && r < n; r++) {
+            var p = wfPos[r];
+            if (p !== undefined && p.y >= waterfall.contentY) { anchor = r; break; }
+        }
+        var oldY = anchor >= 0 ? wfPos[anchor].y : -1;
+        wfRelayout();
+        if (anchor < 0 || start > anchor) return;
+        var np = wfPos[anchor + k];
+        if (np !== undefined) waterfall.contentY += np.y - oldY;
+    }
+
     // 反馈轮14#1:进图片页重排;宽度和行数变化都触发重排
     // (totalCountChanged 兜底所有行到达路径:reset/insert/翻页)。
     // 反馈轮19#2:不再手动 contentY=0——那一下会经 onContentYChanged
@@ -261,7 +341,16 @@ Rectangle {
     onWidthChanged: if (galleryMode) wfRelayout()
     Connections {
         target: fileModel
-        function onRowsInserted() { if (root.galleryMode) root.wfRelayout() }
+        // 反馈轮21#3:实时刷新会在任意位置增删行(监听到的文件落地/删除)。
+        // 瀑布流是手写布局,重排后要把视口钉回原来那张卡;表格视图不用管
+        // ——实测 ListView 在视口上方增删行时自己保持同一批行可见,
+        // currentIndex 也跟着同一个文件走(QML 再补一次反而会错位)。
+        function onRowsInserted(parent, start, end) {
+            if (root.galleryMode) root.wfRelayoutAnchored(true, start, end)
+        }
+        function onRowsRemoved(parent, start, end) {
+            if (root.galleryMode) root.wfRelayoutAnchored(false, start, end)
+        }
         function onTotalCountChanged() { if (root.galleryMode) root.wfRelayout() }
         // 反馈轮19#2:任何会触发 reload 的键先变——信号在 reload() 之前
         // 发,此刻 contentY 还是旧页面的真值,先把旧位置记走再换键。
@@ -723,6 +812,7 @@ Rectangle {
                 x: Math.max(0, (waterfall.width - root.wfUsedWidth) / 2)
 
                 Repeater {
+                    id: wfRepeater
                     model: fileModel
 
                     // 反馈轮13#3:卡片本体 + 底部阴影层;选中强浮起、
@@ -772,6 +862,16 @@ Rectangle {
                         readonly property int cardFileId: typeof fileId !== "undefined" ? fileId : -1
                         readonly property string cardPath: path || ""
                         property bool hovering: false
+                        // 反馈轮21#2:本卡的封面版本(0 = 封面还没到,此时不取图)
+                        // 与悬停帧版本(只有当前悬停卡跟着全局帧版本走)。
+                        readonly property int posterVer: {
+                            root.wfPosterVer;
+                            return root.wfPosterVerById[cardFileId] || 0;
+                        }
+                        readonly property int hoverVer: root.wfHoverFileId === cardFileId ? root.wfFrameVer : 0
+                        // 正在给这只卡播预览:封面留在底下不动,预览帧叠在上面
+                        readonly property bool livePreview: root.videoMode && hovering
+                                                          && root.wfHoverFileId === cardFileId
                         // 停留 600ms 才起播预览(路过扫过不打扰)
                         Timer {
                             id: wfHoverArm
@@ -784,15 +884,42 @@ Rectangle {
                                 }
                             }
                         }
+                        function stopHoverPreview() {
+                            wfHoverArm.stop();
+                            hovering = false;
+                            if (root.wfHoverFileId === cardFileId)
+                                root.wfHoverFileId = -1;
+                            bridge.videoHoverStop();
+                        }
+                        // 悬停态的唯一入口:MouseArea 与冒烟钩子都走这里
+                        function setHover(on) {
+                            if (on) {
+                                hovering = true;
+                                wfHoverArm.restart();
+                            } else {
+                                stopHoverPreview();
+                            }
+                        }
                         // 卡滚出近视口(卸载内容)时同样要收预览——委托拆掉
                         // 不会有 mouse-leave 事件,不收就一直白解码
                         onNearViewChanged: {
-                            if (!nearView && root.videoMode && hovering) {
-                                hovering = false;
-                                if (root.wfHoverFileId === cardFileId)
-                                    root.wfHoverFileId = -1;
-                                bridge.videoHoverStop();
-                            }
+                            if (!nearView && root.videoMode && hovering) stopHoverPreview()
+                        }
+                        // 反馈轮21#3:实时增删行会让这个委托改绑到另一行(行号
+                        // 变了、文件变了)。鼠标其实没动,但对「原来那只卡」的
+                        // 悬停到此为止:按移开处理,免得预览流停在旧文件上。
+                        onCardFileIdChanged: {
+                            if (hovering) stopHoverPreview()
+                        }
+                        // 反馈轮21#2:预览的双缓冲状态在卡片内容里(Loader 按需
+                        // 实例化,内容不在时无处可喂)。
+                        onHoverVerChanged: {
+                            if (livePreview && wfCardLoader.item) wfCardLoader.item.feedHover(hoverVer)
+                        }
+                        onLivePreviewChanged: {
+                            if (wfCardLoader.item) wfCardLoader.item.hoverReset()
+                            if (livePreview && wfCardLoader.item)
+                                wfCardLoader.item.feedHover(hoverVer)
                         }
 
                         // 卡片完整内容(阴影 + 本体 + 交互),由下方 Loader
@@ -810,6 +937,34 @@ Rectangle {
                                 anchors.fill: parent
                                 readonly property bool isSel: wfCell.isSel
                                 readonly property real lift: isSel ? 6 : (wfMa.containsMouse ? 3 : 0)
+
+                                // ── 反馈轮21#2:悬停预览的双缓冲 ──
+                                // 两张 Image 轮换:后台那张先取新帧,取到(Ready)
+                                // 才翻到前台;前台永远是一张完整的画面,两张之间
+                                // 没有空帧。旧实现一张 Image 直接改 source,每帧
+                                // 都要经历 Loading(卡面变白 + 加载圈闪)——
+                                // 「鼠标放上去老是闪」就是它。
+                                property int hoverFront: -1   // 前台是哪张:0=A 1=B,-1 = 还没画面
+                                property int hoverFed: 0      // 最近喂给后台的帧版本
+                                function hoverReset() { hoverFront = -1; hoverFed = 0 }
+                                function feedHover(ver) {
+                                    if (ver <= 0 || !wfCell.livePreview) return;
+                                    var back = hoverFront === 0 ? hoverB : hoverA;
+                                    // 后台还在取就丢这帧:下一帧来时取到的
+                                    // 本来就是最新画面(提供者只存最新一帧)
+                                    if (back.status === Image.Loading) return;
+                                    hoverFed = ver;
+                                    back.source = "image://vposter/h" + wfCell.cardFileId + "/" + ver;
+                                    promoteHover(back, ver);
+                                }
+                                function promoteHover(img, ver) {
+                                    // 只认「最近喂出去的那一版」:取图期间又喂了
+                                    // 新帧的话,这张已是旧闻,不翻到前台
+                                    if (ver !== hoverFed) return;
+                                    if (img.status !== Image.Ready || img.implicitWidth <= 0) return;
+                                    var tag = (img === hoverA) ? 0 : 1;
+                                    if (tag !== hoverFront) hoverFront = tag;
+                                }
 
                                 // 底部阴影(选中/悬停时才出现,弱→强)
                                 Rectangle {
@@ -835,39 +990,54 @@ Rectangle {
 
                                     transform: Translate { y: -wfCardBody.lift }
 
+                                    // 反馈轮21#2:视频卡的深色底——封面还没到、或取不到
+                                    // (无解码器/损坏)时的卡面。占位画在 QML 这层,提供者
+                                    // 未命中一律返回空图(见 video_preview.cpp)。
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        visible: root.videoMode
+                                        color: "#1b2026"
+                                    }
+
                                     Image {
                                         id: wfImg
                                         anchors.fill: parent
                                         anchors.margins: 2
                                         fillMode: Image.PreserveAspectFit
-                                        asynchronous: true
+                                        // 反馈轮21#2:视频帧同步取——提供者只是查表+缩放
+                                        // (毫秒级),同步拿当场就绪,不用再绕图像加载
+                                        // 线程一圈(少一层排队与延迟)。
+                                        asynchronous: !root.videoMode
                                         // 反馈轮17#1:开 Qt 像素图缓存——回滚再滚
                                         // 不重解码(sourceSize 已限宽,单图缓存
                                         // 代价是 220px 缩略,不是原图)。
-                                        // 反馈轮20#2:视频帧走提供者、URL 带版本
-                                        // 号每帧都变,缓存必须关(330 帧≈百MB)。
+                                        // 反馈轮20#2:视频帧走提供者、带版本号的
+                                        // URL 不进 QML 图像缓存(帧由提供者自己管)。
                                         cache: !root.videoMode
                                         sourceSize.width: Math.round(root.wfCardWidth)
-                                        // 反馈轮20#2:视频卡读 image://vposter
-                                        // (p<id>=封面 / h<id>=悬停帧,尾段版本
-                                        // 号变了 QML 才会重新取图)。
                                         source: {
                                             if (!root.videoMode) return wfCell.imgSource;
-                                            var live = wfCell.hovering
-                                                     && root.wfHoverFileId === wfCell.cardFileId;
-                                            return "image://vposter/"
-                                                 + (live ? "h" : "p") + wfCell.cardFileId
-                                                 + "/" + (live ? root.wfFrameVer
-                                                               : root.wfPosterVer);
+                                            // 反馈轮21#2:本卡封面到了才取图。旧实现一进
+                                            // 视口就取 p<id>,提供者没货回一张 16:9 的占位
+                                            // 图,这张占位被当成「真实画面」量出比例记下
+                                            // ——竖屏视频的卡就被改成了横屏。现在提供者
+                                            // 未命中给空图、QML 在封面到货前根本不取。
+                                            var v = wfCell.posterVer;
+                                            return v > 0 ? "image://vposter/p" + wfCell.cardFileId
+                                                            + "/" + v
+                                                         : "";
                                         }
                                         onStatusChanged: {
                                             if (status === Image.Ready && implicitWidth > 0) {
                                                 // 反馈轮15#2:只存纵横比,高度由
                                                 // wfCardH 推导(见根级注释)。
+                                                // 反馈轮21#3:按文件 id 存(行号会随实时
+                                                // 增删漂移)。
                                                 var a = implicitHeight / implicitWidth;
-                                                var old = root.wfAspects[index];
-                                                if (old === undefined || Math.abs(old - a) > 0.01) {
-                                                    root.wfAspects[index] = a;
+                                                var fid = wfCell.cardFileId;
+                                                var old = fid > 0 ? root.wfAspects[fid] : undefined;
+                                                if (fid > 0 && (old === undefined || Math.abs(old - a) > 0.01)) {
+                                                    root.wfAspects[fid] = a;
                                                     // 反馈轮16#1:var 内容突变不通知,
                                                     // bump 版本号让 height 绑定重算
                                                     root.wfSizeVersion++;
@@ -879,39 +1049,66 @@ Rectangle {
                                                 // 反馈轮18#4:解码失败(文件已删/
                                                 // 伪图片扩展名)不再留 × 占位卡——
                                                 // 标记后防抖重排,整卡从流里消失,
-                                                // 索引等下次扫描自愈。
-                                                // (视频帧由提供者兜底,不会 Error)
-                                                if (!root.wfFailed[index]) {
-                                                    root.wfFailed[index] = true;
+                                                // 实时刷新随后就把这行撤掉。
+                                                var badId = wfCell.cardFileId;
+                                                if (badId > 0 && !root.wfFailed[badId]) {
+                                                    root.wfFailed[badId] = true;
                                                     wfLayoutDebounce.restart();
                                                 }
                                             }
                                         }
                                     }
 
-                                    // 反馈轮20#2:视频卡右下角播放角标
+                                    // 反馈轮21#2:悬停预览的两个缓冲(逻辑见 wfCardBody)
+                                    Image {
+                                        id: hoverA
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        fillMode: Image.PreserveAspectFit
+                                        cache: false
+                                        asynchronous: false
+                                        visible: wfCell.livePreview && wfCardBody.hoverFront === 0
+                                        onStatusChanged: wfCardBody.promoteHover(this, wfCardBody.hoverFed)
+                                    }
+                                    Image {
+                                        id: hoverB
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        fillMode: Image.PreserveAspectFit
+                                        cache: false
+                                        asynchronous: false
+                                        visible: wfCell.livePreview && wfCardBody.hoverFront === 1
+                                        onStatusChanged: wfCardBody.promoteHover(this, wfCardBody.hoverFed)
+                                    }
+
+                                    // 反馈轮21#2:全卡只有这一枚 ▶(居中圆标),封面到没到
+                                    // 都稳定在原处;预览一出画就隐藏,鼠标悬上去轻微放大。
+                                    // 旧实现是「右下角标 + 提供者占位图里的大三角」两处,
+                                    // 悬停换图时占位图还一帧帧往外冒——满屏三角形。
                                     Rectangle {
                                         visible: root.videoMode
-                                        anchors.right: parent.right
-                                        anchors.bottom: parent.bottom
-                                        anchors.margins: 8
-                                        width: 30; height: 30; radius: 15
-                                        color: wfMa.containsMouse ? "#e05a3a" : "#c022303c"
-                                        Behavior on color { ColorAnimation { duration: 120 } }
+                                                 && !(wfCell.livePreview && wfCardBody.hoverFront >= 0)
+                                        anchors.centerIn: parent
+                                        width: 40; height: 40; radius: 20
+                                        color: "#99101418"
+                                        scale: wfMa.containsMouse ? 1.12 : 1
+                                        Behavior on scale { NumberAnimation { duration: 120 } }
                                         Text {
                                             anchors.centerIn: parent
-                                            text: "▶"
-                                            font.pixelSize: 11
+                                            anchors.horizontalCenterOffset: 2
+                                            text: "\u25b6"
+                                            font.pixelSize: 15
                                             color: "#ffffff"
                                         }
                                     }
 
-                                    // 加载中的浅灰提示块
+                                    // 加载中的浅灰提示块(只给图片卡:视频卡的「加载中」
+                                    // 就是上面那块深色底,转圈只会和换帧抢眼睛)
                                     Rectangle {
                                         anchors.centerIn: parent
                                         width: 44; height: 44; radius: 22
                                         color: "#f0f3f6"
-                                        visible: wfImg.status !== Image.Ready
+                                        visible: !root.videoMode && wfImg.status !== Image.Ready
                                         BusyIndicator {
                                             anchors.centerIn: parent
                                             running: visible
@@ -929,21 +1126,14 @@ Rectangle {
                                     // 反馈轮20#2:视频卡悬停起播/移开收流
                                     onContainsMouseChanged: {
                                         if (!root.videoMode) return;
-                                        wfCell.hovering = containsMouse;
-                                        if (containsMouse) {
-                                            wfHoverArm.restart();
-                                        } else {
-                                            wfHoverArm.stop();
-                                            if (root.wfHoverFileId === wfCell.cardFileId)
-                                                root.wfHoverFileId = -1;
-                                            bridge.videoHoverStop();
-                                        }
+                                        wfCell.setHover(containsMouse);
                                     }
                                 }
                             }
                         }
 
                         Loader {
+                            id: wfCardLoader
                             anchors.fill: parent
                             active: wfCell.visible && wfCell.nearView
                             sourceComponent: wfCardComponent

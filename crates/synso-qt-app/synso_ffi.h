@@ -50,6 +50,36 @@ SynsoBrowseResult synso_browse(SynsoEngineHandle* handle,
                                  int32_t offset, int32_t limit);
 void synso_free_browse_result(SynsoBrowseResult* result);
 
+// ── Live refresh (反馈轮21#1/#3) ──
+// synso_browse_ids: the page's row ids + scope total in synso_browse's
+// order — the live-refresh read the UI diffs against the ids it shows.
+// mode 0 = plain cached path (cheap; may lag by the sort cache's grace
+// window — fine for appending rows while scrolling). 1 = fresh: rebuilds
+// when the epoch moved (~100-200ms at 1.8M files — drive it off the GUI
+// thread). 2 = poll: hand the stamps of the last read back
+// (since_epoch/since_order; negative = no stamp yet) and get
+// count == -1 when nothing that can move a row of this sort happened —
+// no re-sort at all. out_epoch/out_order (nullable) receive the stamps
+// of a real read. Free with synso_free_id_result.
+// synso_start_watcher: live filesystem awareness on the scan roots
+// (add / change / delete applied to the index without a rescan; each
+// batch arrives as event type 3). 0=ok, 2=engine error, -1=bad handle.
+
+typedef struct SynsoIdResult {
+    int64_t* ids;
+    int32_t count;   // -1 = unchanged since the handed-back stamps (mode 2)
+    int64_t total;
+} SynsoIdResult;
+
+SynsoIdResult synso_browse_ids(SynsoEngineHandle* handle,
+                               const char* scope_json,
+                               int32_t sort_key, int32_t sort_desc,
+                               int32_t offset, int32_t limit, int32_t mode,
+                               int64_t since_epoch, int64_t since_order,
+                               int64_t* out_epoch, int64_t* out_order);
+void synso_free_id_result(SynsoIdResult* result);
+int32_t synso_start_watcher(SynsoEngineHandle* handle);
+
 // ── Search ──
 // sort_key: -1 = relevance (default); 0..3 = Name/Path/Size/Mtime over
 // the full match set. scope_json filters through the browse bucket

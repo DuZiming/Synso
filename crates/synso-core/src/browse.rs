@@ -142,12 +142,52 @@ pub struct BrowseItem {
     pub ext: Option<String>,
 }
 
+impl BrowseItem {
+    /// The row a retired slot degrades to (see [`item_at`]): id 0, blank.
+    fn blank() -> BrowseItem {
+        BrowseItem {
+            id: 0,
+            path: String::new(),
+            name: String::new(),
+            size: 0,
+            mtime: 0,
+            ctime: 0,
+            ext: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct BrowsePage {
     pub items: Vec<BrowseItem>,
     pub total: u64,
+}
+
+/// One live-refresh id read (反馈轮21#3) with the index stamps it was
+/// taken against. A caller hands `(epoch, order_epoch)` back on its next
+/// [`crate::Engine::browse_ids_since`] call and gets `None` — no re-sort
+/// at all — when nothing that can move a row of its sort happened since.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdsStamp {
+    pub ids: Vec<i64>,
+    pub total: u64,
+    /// The hot index's mutation epoch at the read.
+    pub epoch: u64,
+    /// The hot index's order epoch at the read (see [`HotIndex::order_epoch`]).
+    pub order_epoch: u64,
+}
+
+impl BrowseSortKey {
+    /// Whether a plain content rewrite (same row id, new size/mtime) can
+    /// re-seat a row under this key: only size and mtime order by values
+    /// a rewrite changes. Name/path order by identity (a rename is a new
+    /// row id), ctime by a creation time (a changed one moves the order
+    /// epoch itself), and `None` by slot sequence.
+    pub(crate) fn reseat_on_rewrite(self) -> bool {
+        matches!(self, BrowseSortKey::Size | BrowseSortKey::Mtime)
+    }
 }
 
 /// Slot ∈ scope — the single predicate behind `build_sorted`, `total_of`
@@ -223,6 +263,31 @@ pub(crate) fn total_of(hot: &HotIndex, scope: &BrowseScope) -> u64 {
     total
 }
 
+/// One row of a sorted slot vector.
+///
+/// 反馈轮21#1/#3: with the watcher running, a grace-window (stale) vector
+/// can still list a slot that a swap-remove has since retired — slot
+/// indexes past the live end. Such a row degrades to a blank placeholder
+/// (id 0), so the page keeps its positions and nothing indexes out of
+/// bounds: `hot.file_id(s)` on a retired slot was a panic, and through the
+/// FFI that is a dead app.
+fn item_at(hot: &HotIndex, slot: u32) -> BrowseItem {
+    let s = slot as usize;
+    if s >= hot.slot_count() {
+        return BrowseItem::blank();
+    }
+    let ext_id = hot.ext_id(s);
+    BrowseItem {
+        id: hot.file_id(s),
+        path: hot.path_of(s),
+        name: hot.name_original(s).to_string(),
+        size: hot.size(s),
+        mtime: hot.mtime(s),
+        ctime: hot.ctime(s),
+        ext: (ext_id != 0).then(|| hot.ext_of(ext_id).to_ascii_lowercase()),
+    }
+}
+
 /// Slices the sorted slot vector into a page of [`BrowseItem`]s.
 pub(crate) fn page_from(
     hot: &HotIndex,
@@ -233,23 +298,26 @@ pub(crate) fn page_from(
     let total = sorted.len() as u64;
     let start = (offset as usize).min(sorted.len());
     let end = start.saturating_add(limit as usize).min(sorted.len());
-    let items = sorted[start..end]
+    let items = sorted[start..end].iter().map(|&s| item_at(hot, s)).collect();
+    BrowsePage { items, total }
+}
+
+/// The id-only slice of a sorted slot vector, plus the scope total — the
+/// live-refresh read (反馈轮21#3): the UI diffs this sequence against the
+/// ids it already shows. Same placeholder rule as [`item_at`] (id 0 for a
+/// retired slot).
+pub(crate) fn ids_from(hot: &HotIndex, sorted: &[u32], offset: u32, limit: u32) -> (Vec<i64>, u64) {
+    let total = sorted.len() as u64;
+    let start = (offset as usize).min(sorted.len());
+    let end = start.saturating_add(limit as usize).min(sorted.len());
+    let ids = sorted[start..end]
         .iter()
         .map(|&s| {
             let s = s as usize;
-            let ext_id = hot.ext_id(s);
-            BrowseItem {
-                id: hot.file_id(s),
-                path: hot.path_of(s),
-                name: hot.name_original(s).to_string(),
-                size: hot.size(s),
-                mtime: hot.mtime(s),
-                ctime: hot.ctime(s),
-                ext: (ext_id != 0).then(|| hot.ext_of(ext_id).to_ascii_lowercase()),
-            }
+            if s < hot.slot_count() { hot.file_id(s) } else { 0 }
         })
         .collect();
-    BrowsePage { items, total }
+    (ids, total)
 }
 
 /// (scope, sort) → sorted slot vector. Stale-while-revalidate against the
@@ -308,36 +376,98 @@ impl BrowseCache {
         if let Some((cached_epoch, built_at, v)) = guard.get(&key) {
             let fresh = *cached_epoch == epoch || now.duration_since(*built_at) < Self::GRACE;
             if fresh {
-                // LRU touch: `built_at` doubles as the LRU clock (eviction
-                // takes the minimum), so a hit refreshes it. It also
-                // extends the stale-grace of an actively used key — the
-                // stale-while-revalidate intent.
                 let v = Arc::clone(v);
-                let epoch = *cached_epoch;
-                guard.remove(&key);
-                guard.insert(key, (epoch, now, Arc::clone(&v)));
+                Self::touch(&mut guard, &key, v.clone());
                 return v;
             }
         }
         let v = Arc::new(build_sorted(hot, scope, sort));
-        // True LRU: evict the least-recently-used entry past the cap
-        // (HashMap iteration order is NOT insertion order — pick by the
-        // minimum `built_at` clock; ≤9 entries, the scan is free). The
-        // rail + canvas keep 5-6 live keys; clearing wholesale would
-        // storm-rebuild ~1.8M-slot vectors on every 30s count refresh
-        // (final review #4). 8 × 7MB at 1.8M files is noise against the
-        // 800MB display budget.
-        if guard.len() >= Self::CAP {
-            if let Some(oldest) = guard
-                .iter()
-                .min_by_key(|(_, (_, built_at, _))| *built_at)
-                .map(|(k, _)| k.clone())
-            {
-                guard.remove(&oldest);
+        guard.insert(key, (epoch, now, Arc::clone(&v)));
+        Self::evict_if_full(&mut guard);
+        v
+    }
+
+    /// The live-refresh read (反馈轮21#3): same key as [`Self::get_or_build`],
+    /// but a moved epoch rebuilds NOW — the grace window is exactly what
+    /// kept a deleted or newly landed file out of the UI's id diff. The
+    /// rebuilt vector is installed in the cache, so the plain path serves
+    /// fresh afterwards. An unmoved epoch is a cheap hit (idle polling
+    /// costs nothing).
+    ///
+    /// The build runs WITHOUT the cache lock: this is driven off the GUI
+    /// thread, and holding the mutex through a ~100-200ms sort would park
+    /// every concurrent `browse` (the user is usually scrolling when a
+    /// change lands). The double-check after the build keeps two
+    /// concurrent refreshes from double-installing.
+    pub(crate) fn get_fresh(
+        &self,
+        hot: &HotIndex,
+        scope: &BrowseScope,
+        sort: &BrowseSort,
+    ) -> Arc<Vec<u32>> {
+        let epoch = hot.epoch();
+        let key = (scope.clone(), *sort);
+        {
+            let mut guard = crate::engine::lock_unpoisoned(&self.inner);
+            if let Some((cached_epoch, _, v)) = guard.get(&key) {
+                if *cached_epoch == epoch {
+                    let v = Arc::clone(v);
+                    Self::touch(&mut guard, &key, v.clone());
+                    return v;
+                }
             }
         }
-        guard.insert(key, (epoch, now, Arc::clone(&v)));
-        v
+        let built = Arc::new(build_sorted(hot, scope, sort));
+        let mut guard = crate::engine::lock_unpoisoned(&self.inner);
+        if let Some((cached_epoch, _, v)) = guard.get(&key) {
+            if *cached_epoch == epoch {
+                // A concurrent reader installed a vector of this same
+                // epoch while we built: serve that, drop ours.
+                let v = Arc::clone(v);
+                Self::touch(&mut guard, &key, v.clone());
+                return v;
+            }
+        }
+        guard.insert(key, (epoch, Instant::now(), Arc::clone(&built)));
+        Self::evict_if_full(&mut guard);
+        built
+    }
+
+    /// LRU touch: `built_at` doubles as the LRU clock (eviction takes the
+    /// minimum), so a hit refreshes it. It also extends the stale-grace
+    /// of an actively used key — the stale-while-revalidate intent.
+    fn touch(
+        guard: &mut HashMap<(BrowseScope, BrowseSort), (u64, Instant, Arc<Vec<u32>>)>,
+        key: &(BrowseScope, BrowseSort),
+        v: Arc<Vec<u32>>,
+    ) {
+        let epoch = match guard.get(key) {
+            Some((epoch, _, _)) => *epoch,
+            None => return,
+        };
+        guard.insert(key.clone(), (epoch, Instant::now(), v));
+    }
+
+    /// True LRU: evict the least-recently-used entry past the cap
+    /// (HashMap iteration order is NOT insertion order — pick by the
+    /// minimum `built_at` clock; ≤9 entries, the scan is free). The
+    /// rail + canvas keep 5-6 live keys; clearing wholesale would
+    /// storm-rebuild ~1.8M-slot vectors on every 30s count refresh
+    /// (final review #4). 8 × 7MB at 1.8M files is noise against the
+    /// 800MB display budget.
+    fn evict_if_full(
+        guard: &mut HashMap<(BrowseScope, BrowseSort), (u64, Instant, Arc<Vec<u32>>)>,
+    ) {
+        if guard.len() <= Self::CAP {
+            return;
+        }
+        if let Some(oldest) = guard
+            .iter()
+            .min_by_key(|(_, (_, built_at, _))| *built_at)
+            .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest);
+        }
     }
 }
 
@@ -587,5 +717,115 @@ mod tests {
         let v1 = cache.get_or_build(&hot, &scope, &sort);
         let v2 = cache.get_or_build(&hot, &scope, &sort);
         assert!(Arc::ptr_eq(&v1, &v2), "same epoch must reuse the vector");
+    }
+
+    /// 反馈轮21#1/#3: 监听一开,宽限期内的过期向量可能带着已被
+    /// swap-remove 挪走或退役的槽位下标 —— 越界槽位必须出一行占位
+    /// (行位保持对齐),绝不能越界 panic。
+    #[test]
+    fn page_from_placeholders_out_of_range_slots_in_a_stale_vector() {
+        let (_keep, hot) = fixture();
+        let retired = hot.slot_count() as u32 + 3;
+        let stale = vec![0, retired, 1, u32::MAX];
+        let page = page_from(&hot, &stale, 0, 50);
+        assert_eq!(page.items.len(), 4, "one placeholder per retired slot");
+        assert_eq!(page.items[0].id, hot.file_id(0));
+        assert_eq!(page.items[1].id, 0, "retired slot → placeholder");
+        assert_eq!(page.items[1].name, "");
+        assert_eq!(page.items[2].id, hot.file_id(1));
+        assert_eq!(page.items[3].id, 0);
+
+        let (ids, total) = ids_from(&hot, &stale, 0, 50);
+        assert_eq!(total, 4);
+        assert_eq!(ids, vec![hot.file_id(0), 0, hot.file_id(1), 0]);
+    }
+
+    /// 反馈轮21#3: 界面的增量刷新靠比对 id 序列,这一次读取必须立刻
+    /// 看到变化 —— 宽限期内 `get_or_build` 继续端出旧向量,差量永远是
+    /// 「没变化」。`get_fresh` 在 epoch 变了时立刻重建,并把新向量装回
+    /// 缓存,之后的普通读取也随之新鲜。
+    #[test]
+    fn get_fresh_rebuilds_within_the_grace_window() {
+        let (keep, mut hot) = fixture();
+        let cache = BrowseCache::new();
+        let scope = BrowseScope::All;
+        let sort = BrowseSort { key: BrowseSortKey::Size, desc: true };
+        let v1 = cache.get_or_build(&hot, &scope, &sort);
+        let new_slot = hot.slot_count() as u32;
+        let mut store = Store::open(&keep.path().join("t.db")).unwrap();
+        let mut rec = FileRecord {
+            id: 0, parent: 0, name: "new.mkv".to_string(), size: 999_999,
+            mtime: 1, ctime: 1, atime: 1, ext_id: 0, is_dir: false,
+            hash_first: None, hash_full: None,
+            py_full: String::new(), py_init: String::new(),
+        };
+        store.upsert_file(&["素材"], &mut rec).unwrap();
+        hot.upsert_slot(&store, &rec).unwrap();
+        // 普通读取仍然过期(既有约定:监听风暴下不每拍重建)…
+        let v2 = cache.get_or_build(&hot, &scope, &sort);
+        assert!(Arc::ptr_eq(&v1, &v2));
+        // …增量刷新读取不过期。
+        let fresh = cache.get_fresh(&hot, &scope, &sort);
+        assert_eq!(fresh.len(), 7);
+        assert_eq!(fresh[0], new_slot, "largest file first");
+        // 并已装回缓存:之后的普通读取端的就是它。
+        let v3 = cache.get_or_build(&hot, &scope, &sort);
+        assert!(Arc::ptr_eq(&v3, &fresh));
+        // epoch 没动时 get_fresh 不重建(空闲时轮询零成本)。
+        let again = cache.get_fresh(&hot, &scope, &sort);
+        assert!(Arc::ptr_eq(&again, &fresh));
+    }
+
+    /// 反馈轮21#3: 顺序纪元只在「会让行换位置」的变化时推进——新增、
+    /// 删除、创建时间变化;纯内容修改(改大小/改写时间,浏览器缓存这类
+    /// 空闲时的主要噪声)不推进。界面的实时刷新靠它在监听风暴里零成本
+    /// 地跳过重排(实测本机空闲时 0.4 次/秒变更事件)。
+    #[test]
+    fn order_epoch_moves_only_on_position_relevant_changes() {
+        let (keep, mut hot) = fixture();
+        let mut store = Store::open(&keep.path().join("t.db")).unwrap();
+        let rec_for = |name: &str, size: u64, ctime: i64| FileRecord {
+            id: 0, parent: 0, name: name.to_string(), size,
+            mtime: 1_700_000_000 + size as i64, ctime, atime: 1_700_000_000,
+            ext_id: 0, is_dir: false, hash_first: None, hash_full: None,
+            py_full: String::new(), py_init: String::new(),
+        };
+        let order0 = hot.order_epoch();
+        let epoch0 = hot.epoch();
+
+        // Content rewrite of an existing file (same dir + name → same id).
+        let mut rec = rec_for("海边日落_4K.mp4", 1, 1_700_000_000);
+        store.upsert_file(&["素材", "婚礼"], &mut rec).unwrap();
+        assert_ne!(rec.id, 0, "the fixture row is updated in place");
+        hot.upsert_slot(&store, &rec).unwrap();
+        assert_ne!(hot.epoch(), epoch0, "any mutation moves the epoch");
+        assert_eq!(hot.order_epoch(), order0, "a content rewrite moves no row");
+
+        // A changed creation time moves the row of a ctime order.
+        let order1 = hot.order_epoch();
+        let mut rec = rec_for("海边日落_4K.mp4", 2, 1_700_000_500);
+        store.upsert_file(&["素材", "婚礼"], &mut rec).unwrap();
+        hot.upsert_slot(&store, &rec).unwrap();
+        assert_ne!(hot.order_epoch(), order1, "a new creation time re-seats the row");
+
+        // A new file moves every order.
+        let order2 = hot.order_epoch();
+        let mut rec = rec_for("new.mkv", 999_999, 1_700_000_000);
+        store.upsert_file(&["素材"], &mut rec).unwrap();
+        hot.upsert_slot(&store, &rec).unwrap();
+        assert_ne!(hot.order_epoch(), order2, "a landed file joins the orders");
+
+        // So does a deletion…
+        let order3 = hot.order_epoch();
+        let epoch3 = hot.epoch();
+        assert!(hot.remove_by_dir_name(&["素材"], "new.mkv").is_some());
+        assert_ne!(hot.order_epoch(), order3, "a deleted file leaves the orders");
+        assert_ne!(hot.epoch(), epoch3, "and it is a mutation like any other");
+
+        // …while removing something unknown moves nothing.
+        let order4 = hot.order_epoch();
+        let epoch4 = hot.epoch();
+        assert!(hot.remove_by_dir_name(&["素材"], "nope.mkv").is_none());
+        assert_eq!((hot.epoch(), hot.order_epoch()), (epoch4, order4));
     }
 }

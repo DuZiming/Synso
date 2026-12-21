@@ -145,6 +145,160 @@ mod tests {
         synso_engine_close(handle);
     }
 
+    /// 反馈轮21#3: the live-refresh read — the page's ids and total in the
+    /// same order `synso_browse` returns its rows. Freed through
+    /// `synso_free_id_result`; a null handle is an empty result.
+    #[test]
+    fn test_browse_ids_match_browse_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = make_db(tmp.path());
+        let db_c = CString::new(db.to_str().unwrap()).unwrap();
+        let handle = synso_engine_open(db_c.as_ptr());
+        assert!(!handle.is_null());
+        wait_warm(handle);
+
+        let scope = CString::new(r#"{"kind":"all"}"#).unwrap();
+        let (mut epoch, mut order) = (0i64, 0i64);
+        let mut rows = synso_browse(handle, scope.as_ptr(), 1, 0, 0, 50);
+        let mut ids = synso_browse_ids(handle, scope.as_ptr(), 1, 0, 0, 50, 0, -1, -1, &mut epoch, &mut order);
+        assert_eq!(ids.count, 3);
+        assert_eq!(ids.total, 3);
+        unsafe {
+            let row_ids: Vec<i64> = std::slice::from_raw_parts(rows.items, 3)
+                .iter()
+                .map(|it| it.id)
+                .collect();
+            assert_eq!(std::slice::from_raw_parts(ids.ids, 3), row_ids.as_slice());
+        }
+        synso_free_browse_result(&mut rows);
+        synso_free_id_result(&mut ids);
+        assert!(ids.ids.is_null() && ids.count == 0 && ids.total == 0, "freed in place");
+        assert!(epoch > 0 && order > 0, "a read reports the index stamps it was taken against");
+
+        let empty = synso_browse_ids(std::ptr::null_mut(), scope.as_ptr(), 1, 0, 0, 50, 0, -1, -1, &mut epoch, &mut order);
+        assert_eq!((empty.count, empty.total), (0, 0));
+        synso_engine_close(handle);
+    }
+
+    /// 反馈轮21#1/#3: the Qt app never started the watcher, so deletions
+    /// and new files went unnoticed until a rescan. The export starts it
+    /// on the scan roots, a second call is a no-op, a null handle is -1 —
+    /// and a file landing in a watched root reaches the fresh id read
+    /// with no scan at all (the production sequence: one scan at open,
+    /// then the watcher keeps the index current).
+    #[test]
+    fn test_start_watcher_makes_new_files_visible_without_a_scan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("zzz.txt"), b"seed").unwrap();
+        let handle = open_handle_with_root(&tmp.path().join("watch.db"), &root);
+        unsafe { &*handle }.engine.start_full_scan();
+        wait_files(handle, 1);
+
+        assert_eq!(synso_start_watcher(std::ptr::null_mut()), -1);
+        assert_eq!(synso_start_watcher(handle), 0);
+        assert_eq!(synso_start_watcher(handle), 0, "already running → no-op");
+
+        let scope = CString::new(r#"{"kind":"all"}"#).unwrap();
+        let (mut epoch, mut order) = (-1i64, -1i64);
+        let mut probe = synso_browse_ids(handle, scope.as_ptr(), 1, 0, 0, 50, 1, -1, -1, &mut epoch, &mut order);
+        assert_eq!(probe.total, 1, "the scan's one file");
+        synso_free_id_result(&mut probe);
+
+        std::fs::write(root.join("aaa.txt"), b"new").unwrap();
+        let mut seen = false;
+        for _ in 0..400 {
+            let mut ids = synso_browse_ids(handle, scope.as_ptr(), 1, 0, 0, 50, 1, -1, -1, &mut epoch, &mut order);
+            seen = ids.total == 2;
+            synso_free_id_result(&mut ids);
+            if seen {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(seen, "the watcher must land the new file without a rescan");
+
+        std::fs::remove_file(root.join("aaa.txt")).unwrap();
+        let mut gone = false;
+        for _ in 0..400 {
+            let mut ids = synso_browse_ids(handle, scope.as_ptr(), 1, 0, 0, 50, 1, -1, -1, &mut epoch, &mut order);
+            gone = ids.total == 1;
+            synso_free_id_result(&mut ids);
+            if gone {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(gone, "the watcher must drop the deleted file without a rescan");
+        synso_engine_close(handle);
+    }
+
+    /// 反馈轮21#3: the polling form — handing the stamps of the last read
+    /// back answers `count == -1` (nothing to re-sort) until something
+    /// that can move a row of that sort happens.
+    #[test]
+    fn test_browse_ids_since_reports_unchanged_until_the_order_moves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("one.txt"), b"one").unwrap();
+        std::fs::write(root.join("two.txt"), b"two").unwrap();
+        let handle = open_handle_with_root(&tmp.path().join("since.db"), &root);
+        unsafe { &*handle }.engine.start_full_scan();
+        wait_files(handle, 2);
+        assert_eq!(synso_start_watcher(handle), 0);
+
+        let scope = CString::new(r#"{"kind":"all"}"#).unwrap();
+        let (mut epoch, mut order) = (-1i64, -1i64);
+        // No stamp yet → a fresh read that reports its stamps.
+        let mut r = synso_browse_ids(handle, scope.as_ptr(), 4, 1, 0, 50, 2, -1, -1, &mut epoch, &mut order);
+        assert_eq!((r.count, r.total), (2, 2));
+        assert!(epoch > 0 && order > 0, "the read carries the index stamps");
+        synso_free_id_result(&mut r);
+        let (stamp_epoch, stamp_order) = (epoch, order);
+
+        // Nothing moved → unchanged, and the caller's stamps stay as they were.
+        let (mut out_epoch, mut out_order) = (0i64, 0i64);
+        let mut u = synso_browse_ids(handle, scope.as_ptr(), 4, 1, 0, 50, 2, stamp_epoch, stamp_order, &mut out_epoch, &mut out_order);
+        assert_eq!(u.count, -1, "nothing re-seated since the stamp");
+        assert!(u.ids.is_null());
+        synso_free_id_result(&mut u);
+
+        // A content rewrite: the mtime order (sort 3) re-seats, the ctime
+        // order (sort 4) does not.
+        std::fs::write(root.join("one.txt"), b"one rewritten longer").unwrap();
+        let mut moved = false;
+        for _ in 0..400 {
+            let mut m = synso_browse_ids(handle, scope.as_ptr(), 3, 1, 0, 50, 2, stamp_epoch, stamp_order, &mut epoch, &mut order);
+            moved = m.count == 2;
+            synso_free_id_result(&mut m);
+            if moved {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(moved, "a rewrite re-seats the mtime order");
+        let mut c = synso_browse_ids(handle, scope.as_ptr(), 4, 1, 0, 50, 2, stamp_epoch, stamp_order, &mut out_epoch, &mut out_order);
+        assert_eq!(c.count, -1, "a rewrite moves no row of the ctime order");
+        synso_free_id_result(&mut c);
+
+        // A landed file moves every order.
+        std::fs::write(root.join("three.txt"), b"three").unwrap();
+        let mut landed = false;
+        for _ in 0..400 {
+            let mut l = synso_browse_ids(handle, scope.as_ptr(), 4, 1, 0, 50, 2, stamp_epoch, stamp_order, &mut out_epoch, &mut out_order);
+            landed = l.count == 3 && l.total == 3;
+            synso_free_id_result(&mut l);
+            if landed {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(landed, "a landed file re-seats the ctime order");
+        synso_engine_close(handle);
+    }
+
     #[test]
     fn test_null_handle_returns_empty() {
         let scope = CString::new(r#"{"kind":"all"}"#).unwrap();
@@ -183,6 +337,7 @@ mod tests {
             synso_core::EngineOptions {
                 volumes: vec![root.to_string_lossy().into_owned()],
                 exclusions: Vec::new(),
+                inclusions: Vec::new(),
             },
         )
         .unwrap();
@@ -236,9 +391,13 @@ mod tests {
         // Scan options: newline-separated lists round-trip as ok.
         let vols = CString::new("C:\\\nD:\\").unwrap();
         let excl = CString::new("").unwrap();
-        assert_eq!(synso_set_scan_options(handle, vols.as_ptr(), excl.as_ptr()), 0);
+        let incl = CString::new("").unwrap();
         assert_eq!(
-            synso_set_scan_options(std::ptr::null_mut(), vols.as_ptr(), excl.as_ptr()),
+            synso_set_scan_options(handle, vols.as_ptr(), excl.as_ptr(), incl.as_ptr()),
+            0
+        );
+        assert_eq!(
+            synso_set_scan_options(std::ptr::null_mut(), vols.as_ptr(), excl.as_ptr(), incl.as_ptr()),
             -1
         );
 

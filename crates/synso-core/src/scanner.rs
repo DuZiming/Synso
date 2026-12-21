@@ -229,44 +229,42 @@ pub(crate) fn new_record(name: &str, meta: &Metadata, is_dir: bool) -> FileRecor
     }
 }
 
-/// Walks the DESCENDANTS of `dir` (never `dir` itself) and upserts every
-/// entry into `store`, applying the exact conventions of [`scan`]: the
-/// exclusion patterns prune whole subtrees, symlinks/reparse points are
-/// neither indexed nor descended (so the walk stays acyclic), directories
-/// record size 0, and each descendant's `dirs` chain is `dir_segments` —
-/// the chain of `dir` itself, root segment first — extended by its
-/// relative path components. After each successful upsert,
-/// `stored(store, record)` is invoked with the row as persisted (id,
-/// parent, ext_id and pinyin assigned) — the watcher's hook for applying
-/// the same row to the hot index incrementally.
+/// Collects the DESCENDANTS of `dir` (never `dir` itself) as
+/// `(dir segments, record)` pairs ready for [`flush_batch`], applying the
+/// exact conventions of [`scan`]: the exclusion patterns prune whole
+/// subtrees, symlinks/reparse points are neither indexed nor descended
+/// (so the walk stays acyclic), directories record size 0, and each
+/// descendant's `dirs` chain is `dir_segments` — the chain of `dir`
+/// itself, root segment first — extended by its relative path components.
 ///
-/// Watcher-only today (Task 8): a created or renamed directory arrives as
-/// a single event — ReadDirectoryChangesW/inotify report just the
+/// Disk only — no store, no lock (反馈轮21). The caller commits what it
+/// collected afterwards; until then every record is un-stored (`id` 0).
+///
+/// Watcher-only today (Task 8): a created or renamed-in directory arrives
+/// as a single event — ReadDirectoryChangesW/inotify report just the
 /// directory entry, children generate no events — so the batch must walk
-/// what moved inside it. The walk runs under the store lock the caller
-/// already holds for its batch, exactly like a full scan holds it for its
-/// whole walk; watcher batches queue meanwhile. Non-purging by design:
-/// purging belongs to the rescan path. FS errors are counted in
-/// [`ScanStats::errors`] and never abort the walk; store errors are
-/// returned.
-pub(crate) fn scan_subtree(
-    store: &mut Store,
+/// what moved inside it. It used to walk AND upsert under the store lock
+/// the caller held for its batch, one autocommit per row; that is now two
+/// halves, read here and commit in [`flush_batch`] (one transaction), so
+/// a walk never parks the writer for the length of a disk read. Non-purging
+/// by design: purging belongs to the rescan path. FS errors are counted in
+/// [`ScanStats::errors`] and never abort the walk.
+pub(crate) fn collect_subtree(
     dir: &Path,
     dir_segments: &[String],
     root: &Path,
     matcher: &ScanMatcher,
-    stored: &mut dyn FnMut(&Store, &FileRecord),
     row_cap: usize,
-) -> Result<ScanStats> {
+) -> (ScanStats, Vec<(Vec<String>, FileRecord)>) {
     let mut stats = ScanStats::default();
+    let mut batch: Vec<(Vec<String>, FileRecord)> = Vec::with_capacity(PROGRESS_BATCH);
     // Nothing sane to walk under a reparse point (cycle risk); the entry
     // itself was already indexed from its event, and the accepted
     // junction corner self-heals at the next rescan.
     if is_reparse_point(dir) {
         stats.errors += 1;
-        return Ok(stats);
+        return (stats, batch);
     }
-    let mut batch: Vec<(Vec<String>, FileRecord)> = Vec::with_capacity(PROGRESS_BATCH);
 
     let walker = WalkDirGeneric::<((), Option<Metadata>)>::new(dir)
         // Same serial-walk requirement as `scan` (see the comment there).
@@ -356,9 +354,6 @@ pub(crate) fn scan_subtree(
         }
         batch.push((segments, new_record(name, meta, is_dir)));
 
-        if batch.len() >= PROGRESS_BATCH {
-            flush_subtree_batch(store, &mut batch, stored)?;
-        }
         // Walk-size cap (2026-11-05): a churning tree (a build's target/,
         // %TEMP%, a browser cache) can hold six figures of rows — a
         // watcher walk of it monopolizes the store lock for minutes. Stop
@@ -371,23 +366,7 @@ pub(crate) fn scan_subtree(
         }
     }
 
-    flush_subtree_batch(store, &mut batch, stored)?;
-    Ok(stats)
-}
-
-/// Upserts and clears one buffered [`scan_subtree`] batch on the calling
-/// thread, reporting every persisted row through `stored`.
-fn flush_subtree_batch(
-    store: &mut Store,
-    batch: &mut Vec<(Vec<String>, FileRecord)>,
-    stored: &mut dyn FnMut(&Store, &FileRecord),
-) -> Result<()> {
-    for (segments, mut rec) in batch.drain(..) {
-        let dir_path: Vec<&str> = segments.iter().map(String::as_str).collect();
-        store.upsert_file(&dir_path, &mut rec)?;
-        stored(store, &rec);
-    }
-    Ok(())
+    (stats, batch)
 }
 
 /// Upserts and clears one buffered batch on the calling thread.
@@ -399,10 +378,33 @@ fn flush_subtree_batch(
 /// ~113 files/s on this machine — journal create/commit/delete per row,
 /// further taxed by on-access scanning — against the 3300 files/s budget;
 /// the single transaction per 1000-row batch is the fix.
-fn flush_batch(store: &mut Store, batch: &mut Vec<(Vec<String>, FileRecord)>) -> Result<()> {
+pub(crate) fn flush_batch(store: &mut Store, batch: &mut Vec<(Vec<String>, FileRecord)>) -> Result<()> {
     if batch.is_empty() {
         return Ok(());
     }
+    commit_rows(store, batch)?;
+    batch.clear();
+    Ok(())
+}
+
+/// Commits a collected subtree walk (反馈轮21) and hands its rows back AS
+/// PERSISTED — `id`, `parent`, `ext_id` and the pinyin keys filled in —
+/// for the walker's hot-index replay. The whole walk is ONE transaction;
+/// it used to be one autocommit per row under the store lock (a WAL sync
+/// each), which is where a capped 2000-row walk got its 5.8 seconds.
+pub(crate) fn commit_subtree(
+    store: &mut Store,
+    rows: Vec<(Vec<String>, FileRecord)>,
+) -> Result<Vec<FileRecord>> {
+    let mut rows = rows;
+    commit_rows(store, &mut rows)?;
+    Ok(rows.into_iter().map(|(_, rec)| rec).collect())
+}
+
+/// The body of [`flush_batch`] and [`commit_subtree`]: every row of
+/// `batch` upserted in ONE transaction, each record filled with its stored
+/// values. The caller owns the buffer — it is left intact either way.
+fn commit_rows(store: &mut Store, batch: &mut [(Vec<String>, FileRecord)]) -> Result<()> {
     let scan_gen = store.current_scan_generation();
     // A batch's whole upsert set re-runs on contention: the transaction
     // rolls back atomically, so a retry starts from a clean slate (the
@@ -424,10 +426,7 @@ fn flush_batch(store: &mut Store, batch: &mut Vec<(Vec<String>, FileRecord)>) ->
             }
         }
         match failure {
-            None => {
-                batch.clear();
-                return Ok(());
-            }
+            None => return Ok(()),
             Some(err) if is_busy(&err) && attempt < BUSY_RETRIES => {
                 // The transaction drops here (rolled back). Another
                 // process's writer held the WAL write lock while this
@@ -785,9 +784,12 @@ mod tests {
 
     /// The watcher's walk-size cap stops a churning monster tree (%TEMP%
     /// measured at 108k rows / 89s under the store lock) at `row_cap`
-    /// rows — the exact count, never more (2026-11-05).
+    /// rows — the exact count, never more (2026-11-05). 反馈轮21: the walk
+    /// is collect-then-commit — collecting touches no store, one
+    /// [`flush_batch`] lands the rows under their dir chain, and a re-walk
+    /// of the same tree updates in place instead of duplicating.
     #[test]
-    fn scan_subtree_stops_at_row_cap() {
+    fn collect_subtree_stops_at_row_cap_and_commits_in_one_flush() {
         let (tmp, _db, mut store) = test_store();
         let root = tmp.path().join("tree");
         fs::create_dir_all(&root).unwrap();
@@ -798,34 +800,36 @@ mod tests {
         // `$Recycle.Bin` hard rule (Task 9), which this fixture (plain
         // `f*.txt` under `tree/`) never trips; the cap counts still hold.
         let matcher = build_matcher(&[], &[]).unwrap();
-        let mut rows = 0usize;
-        let mut stored = |_store: &Store, _rec: &FileRecord| rows += 1;
-        let stats = scan_subtree(
-            &mut store,
-            &root,
-            &["tree".to_string()],
-            tmp.path(),
-            &matcher,
-            &mut stored,
-            3,
-        )
-        .unwrap();
-        assert_eq!(rows, 3, "the walk stops at the cap");
-        assert_eq!(stats.files, 3, "stats agree with what was stored");
+        let (stats, rows) =
+            collect_subtree(&root, &["tree".to_string()], tmp.path(), &matcher, 3);
+        assert_eq!(rows.len(), 3, "the walk stops at the cap");
+        assert_eq!(stats.files, 3, "stats agree with what was collected");
+        assert!(
+            rows.iter().all(|(_, rec)| rec.id == 0),
+            "collecting is disk-only: nothing is stored yet"
+        );
+        assert_eq!(store.all_files().unwrap().len(), 0);
+        let persisted = commit_subtree(&mut store, rows).unwrap();
+        assert_eq!(store.all_files().unwrap().len(), 3);
+        assert_eq!(persisted.len(), 3);
+        assert!(
+            persisted.iter().all(|rec| rec.id != 0),
+            "the commit hands back each record with its stored id for the hot replay"
+        );
+
         // A cap at or above the tree size walks everything.
-        let mut all = 0usize;
-        let mut stored = |_store: &Store, _rec: &FileRecord| all += 1;
-        scan_subtree(
-            &mut store,
-            &root,
-            &["tree".to_string()],
-            tmp.path(),
-            &matcher,
-            &mut stored,
-            100,
-        )
-        .unwrap();
-        assert_eq!(all, 8, "no cap interference below the cap");
+        let (stats, all) =
+            collect_subtree(&root, &["tree".to_string()], tmp.path(), &matcher, 100);
+        assert_eq!(all.len(), 8, "no cap interference below the cap");
+        commit_subtree(&mut store, all).unwrap();
+        assert_eq!(stats.files, 8);
+        let stored = store.all_files().unwrap();
+        assert_eq!(stored.len(), 8, "a re-walk updates in place, never duplicates");
+        assert_eq!(
+            stored[0].parent,
+            store.all_dirs().unwrap()[0].0,
+            "rows land under the walked dir's chain"
+        );
     }
 
     /// Fresh store in its own tempdir: `(tempdir, db_path, store)`. Keep the

@@ -53,6 +53,7 @@ static constexpr auto qt_meta_stringdata_ZN9FileModelE = QtMocHelpers::stringDat
     "role",
     "reload",
     "loadMore",
+    "idAt",
     "totalCount",
     "scopeJson",
     "query",
@@ -72,27 +73,28 @@ Q_CONSTINIT static const uint qt_meta_data_ZN9FileModelE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-      11,   14, // methods
-       8,   95, // properties
+      12,   14, // methods
+       8,  104, // properties
        0,    0, // enums/sets
        0,    0, // constructors
        0,       // flags
        8,       // signalCount
 
  // signals: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,   80,    2, 0x06,    9 /* Public */,
-       3,    0,   81,    2, 0x06,   10 /* Public */,
-       4,    0,   82,    2, 0x06,   11 /* Public */,
-       5,    0,   83,    2, 0x06,   12 /* Public */,
-       6,    0,   84,    2, 0x06,   13 /* Public */,
-       7,    0,   85,    2, 0x06,   14 /* Public */,
-       8,    0,   86,    2, 0x06,   15 /* Public */,
-       9,    0,   87,    2, 0x06,   16 /* Public */,
+       1,    0,   86,    2, 0x06,    9 /* Public */,
+       3,    0,   87,    2, 0x06,   10 /* Public */,
+       4,    0,   88,    2, 0x06,   11 /* Public */,
+       5,    0,   89,    2, 0x06,   12 /* Public */,
+       6,    0,   90,    2, 0x06,   13 /* Public */,
+       7,    0,   91,    2, 0x06,   14 /* Public */,
+       8,    0,   92,    2, 0x06,   15 /* Public */,
+       9,    0,   93,    2, 0x06,   16 /* Public */,
 
  // methods: name, argc, parameters, tag, flags, initial metatype offsets
-      10,    2,   88,    2, 0x02,   17 /* Public */,
-      14,    0,   93,    2, 0x02,   20 /* Public */,
-      15,    0,   94,    2, 0x02,   21 /* Public */,
+      10,    2,   94,    2, 0x02,   17 /* Public */,
+      14,    0,   99,    2, 0x02,   20 /* Public */,
+      15,    0,  100,    2, 0x02,   21 /* Public */,
+      16,    1,  101,    2, 0x102,   22 /* Public | MethodIsConst  */,
 
  // signals: parameters
     QMetaType::Void,
@@ -108,16 +110,17 @@ Q_CONSTINIT static const uint qt_meta_data_ZN9FileModelE[] = {
     0x80000000 | 11, QMetaType::Int, QMetaType::QString,   12,   13,
     QMetaType::Void,
     QMetaType::Void,
+    QMetaType::LongLong, QMetaType::Int,   12,
 
  // properties: name, type, flags, notifyId, revision
-      16, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      17, QMetaType::QString, 0x00015103, uint(1), 0,
-      18, QMetaType::QString, 0x00015103, uint(2), 0,
-      19, QMetaType::Bool, 0x00015001, uint(3), 0,
-      20, QMetaType::Int, 0x00015103, uint(4), 0,
-      21, QMetaType::Bool, 0x00015103, uint(5), 0,
-      22, QMetaType::Int, 0x00015103, uint(6), 0,
-      23, QMetaType::Bool, 0x00015103, uint(7), 0,
+      17, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      18, QMetaType::QString, 0x00015103, uint(1), 0,
+      19, QMetaType::QString, 0x00015103, uint(2), 0,
+      20, QMetaType::Bool, 0x00015001, uint(3), 0,
+      21, QMetaType::Int, 0x00015103, uint(4), 0,
+      22, QMetaType::Bool, 0x00015103, uint(5), 0,
+      23, QMetaType::Int, 0x00015103, uint(6), 0,
+      24, QMetaType::Bool, 0x00015103, uint(7), 0,
 
        0        // eod
 };
@@ -170,7 +173,10 @@ Q_CONSTINIT const QMetaObject FileModel::staticMetaObject = { {
         // method 'reload'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         // method 'loadMore'
-        QtPrivate::TypeAndForceComplete<void, std::false_type>
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        // method 'idAt'
+        QtPrivate::TypeAndForceComplete<qint64, std::false_type>,
+        QtPrivate::TypeAndForceComplete<int, std::false_type>
     >,
     nullptr
 } };
@@ -192,6 +198,8 @@ void FileModel::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id, v
             if (_a[0]) *reinterpret_cast< QVariant*>(_a[0]) = std::move(_r); }  break;
         case 9: _t->reload(); break;
         case 10: _t->loadMore(); break;
+        case 11: { qint64 _r = _t->idAt((*reinterpret_cast< std::add_pointer_t<int>>(_a[1])));
+            if (_a[0]) *reinterpret_cast< qint64*>(_a[0]) = std::move(_r); }  break;
         default: ;
         }
     }
@@ -301,14 +309,14 @@ int FileModel::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 11)
+        if (_id < 12)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 11;
+        _id -= 12;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 11)
+        if (_id < 12)
             *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType();
-        _id -= 11;
+        _id -= 12;
     }
     if (_c == QMetaObject::ReadProperty || _c == QMetaObject::WriteProperty
             || _c == QMetaObject::ResetProperty || _c == QMetaObject::BindableProperty

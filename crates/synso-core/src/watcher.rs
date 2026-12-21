@@ -40,16 +40,26 @@
 //! — the OS reports only the directory entry itself (ReadDirectoryChangesW
 //! / inotify deliver no events for the children), so a populated create
 //! or a rename/move would otherwise lose every descendant until the next
-//! rescan. The walk itself keeps the exact discipline it always had —
-//! one walk at a time under the store lock (a full scan's per-root
-//! discipline), exclusion matcher + reparse-point guard, walked rows
-//! hot-indexed through the incremental upsert path, then one FsChanged.
-//! Moving the walk off the batch path fixed the measured 97s new-file
-//! visibility lag: an in-batch walk of one big tree (a build's target/,
-//! an installer's output) used to queue every later small op behind it;
-//! now small ops apply at debounce speed (≤2s) regardless of walk
-//! backlog, and walks coalesce (re-arrivals collapse) and cancel (a
+//! rescan. Moving the walk off the batch path fixed the measured 97s
+//! new-file visibility lag: an in-batch walk of one big tree (a build's
+//! `target/`, an installer's output) used to queue every later small op
+//! behind it; now small ops apply at debounce speed (≤2s) regardless of
+//! walk backlog, and walks coalesce (re-arrivals collapse) and cancel (a
 //! removed dir drops its pending walk).
+//!
+//! Only ARRIVALS walk (反馈轮21): a create, a rename's new side, or a
+//! directory the index has never seen. A plain modify of a directory does
+//! not — Windows reports one whenever an entry inside it appears, leaves
+//! or is renamed, so "walk every directory upsert" re-walked the Desktop,
+//! %TEMP% and browser cache trees several times a minute, each walk
+//! rewriting the same 2000 rows and parking every later small batch
+//! behind it (measured: 5.8s per walk, new files 3–7s late). The walk is
+//! two halves: read the disk with no lock held, then commit in ONE
+//! transaction — it used to upsert row by row under the store lock, one
+//! WAL sync per row. Once committed, the walked rows are hot-indexed
+//! through the incremental upsert path and one FsChanged goes out; the
+//! exclusion matcher + reparse-point guard and the one-walk-at-a-time
+//! discipline are unchanged.
 //!
 //! Queue-during-scan: a running scan holds the store mutex for its whole
 //! walk, so the debounce thread simply BLOCKS on the mutex at batch-apply
@@ -141,6 +151,11 @@ struct PendingOp {
     segments: Vec<String>,
     name: String,
     op: Op,
+    /// 反馈轮21: the OS reported this path ARRIVING inside the current
+    /// window (a create, or a rename's new side) — kept through the merge
+    /// (`absorb`) even when a later modify of the same path wins the final
+    /// disposition. Only an arriving directory gets its subtree walked.
+    arrived: bool,
 }
 
 /// Everything the debounce thread needs, captured once at start.
@@ -183,7 +198,7 @@ struct Ctx {
 
 /// One queued subtree walk: the arrived directory's path, its
 /// `dirs`-table chain (root segment first, the dir itself LAST — the
-/// spelling the in-batch walk used to pass to `scan_subtree`), and the
+/// spelling [`scanner::collect_subtree`] takes), and the
 /// watch root index the dir belongs to.
 struct WalkJob {
     path: PathBuf,
@@ -254,9 +269,8 @@ impl Ctx {
     /// not be indexed: outside every root, the root itself, the database's
     /// own files, excluded by the scan's globset patterns, or non-UTF-8
     /// (skipped exactly like the scanner skips unstoreable names).
-    fn make_pending(&self, path: &Path, op: Op) -> Option<PendingOp> {
-        let lower = path.to_string_lossy().to_lowercase();
-        if self.db_filter.contains(&lower) {
+    fn make_pending(&self, path: &Path, op: Op, arrived: bool) -> Option<PendingOp> {
+        if self.db_filter.contains(&filter_key(path)) {
             return None;
         }
         for (root_idx, (root, segment)) in self.roots.iter().zip(&self.root_segments).enumerate() {
@@ -282,6 +296,7 @@ impl Ctx {
                 segments,
                 name: name.to_string(),
                 op,
+                arrived,
             });
         }
         None
@@ -348,31 +363,7 @@ impl Watcher {
                 log::warn!("synso: watching {root:?} failed: {err}");
             }
         }
-        let mut db_filter = vec![db_path.to_string_lossy().to_lowercase()];
-        for sidecar in ["-journal", "-wal", "-shm"] {
-            let mut sidecar_path = db_path.as_os_str().to_os_string();
-            sidecar_path.push(sidecar);
-            db_filter.push(sidecar_path.to_string_lossy().to_lowercase());
-        }
-        // The app's OWN log files join the self-feedback filter (same
-        // class as the db sidecars, 2026-11-05): every watcher batch /
-        // walk logs a line, the write re-enters as a file event, and a
-        // warn storm would amplify itself into an event flood — the log
-        // is pure churn from the index's point of view. All three
-        // rotation generations (`synso.log`, `.1`, `.2` — see the app's
-        // `logging` module) are listed; rotation renames land on one of
-        // them.
-        if let Some(data_dir) = db_path.parent() {
-            for name in ["synso.log", "synso.log.1", "synso.log.2"] {
-                db_filter.push(
-                    data_dir
-                        .join("logs")
-                        .join(name)
-                        .to_string_lossy()
-                        .to_lowercase(),
-                );
-            }
-        }
+        let db_filter = self_feedback_filter(db_path);
         let ctx = Ctx {
             store,
             hot,
@@ -430,6 +421,43 @@ impl Watcher {
             }
         }
     }
+}
+
+/// The comparison key of the self-feedback filter: lowercased, every
+/// separator in the platform's own spelling. notify reports paths with
+/// native separators; an embedder may hand `Engine::open` any spelling.
+/// 反馈轮21: the Qt shell builds `%APPDATA% + "/com.synso.app/synso.db"`
+/// and that forward slash survived into every entry of this filter, so not
+/// one of them could equal an event path again — every store commit turned
+/// the `-wal`/`-shm` sidecars into file events, each event opened the next
+/// batch, and the app wrote a transaction every half second for as long
+/// as it ran.
+fn filter_key(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('/', &std::path::MAIN_SEPARATOR.to_string())
+        .to_lowercase()
+}
+
+/// The paths the watcher must never index — its own writes: the database,
+/// its journal sidecars, and the app's own log files (same class as the
+/// sidecars, 2026-11-05: every watcher batch / walk logs a line, the
+/// write re-enters as a file event, and a warn storm would amplify itself
+/// into an event flood). All three rotation generations (`synso.log`,
+/// `.1`, `.2` — see the app's `logging` module) are listed; rotation
+/// renames land on one of them. Stored as [`filter_key`]s.
+fn self_feedback_filter(db_path: &Path) -> Vec<String> {
+    let mut filter = vec![filter_key(db_path)];
+    for sidecar in ["-journal", "-wal", "-shm"] {
+        let mut sidecar_path = db_path.as_os_str().to_os_string();
+        sidecar_path.push(sidecar);
+        filter.push(filter_key(Path::new(&sidecar_path)));
+    }
+    if let Some(data_dir) = db_path.parent() {
+        for name in ["synso.log", "synso.log.1", "synso.log.2"] {
+            filter.push(filter_key(&data_dir.join("logs").join(name)));
+        }
+    }
+    filter
 }
 
 /// Forwards notify events into the debounce channel. notify's own errors
@@ -502,12 +530,17 @@ fn run_loop(
 /// Merges one notify event into the pending map: per path, the latest
 /// disposition wins (create-then-delete becomes a removal,
 /// delete-then-create an upsert — disk truth at apply time decides).
+/// An arrival flag is the one thing a later event never erases for the
+/// window: `Create(dir)` followed by `Modify(dir)` is still an arrival.
 /// Returns whether at least one op was actually queued — filtered paths
 /// contribute nothing and must not reopen the debounce window.
 fn absorb(ctx: &Ctx, event: NotifyEvent, pending: &mut BTreeMap<PathBuf, PendingOp>) -> bool {
     let mut queued = false;
-    for (path, op) in event_ops(&event) {
-        if let Some(entry) = ctx.make_pending(&path, op) {
+    for (path, op, arrived) in event_ops(&event) {
+        if let Some(mut entry) = ctx.make_pending(&path, op, arrived) {
+            if let Some(previous) = pending.get(&path) {
+                entry.arrived |= previous.arrived;
+            }
             // DEBUG, not INFO: per-event lines are storm-chatty. Safe to
             // log at any level since 2026-11-05's self-feedback filter
             // (the log files' own events never reach here).
@@ -519,28 +552,34 @@ fn absorb(ctx: &Ctx, event: NotifyEvent, pending: &mut BTreeMap<PathBuf, Pending
     queued
 }
 
-/// Reduces a notify event to (path, op) pairs. Rename kinds map their two
-/// paths to remove-from + upsert-to; a single-path `From`/`To` half maps
-/// accordingly; unknown name modes fall back to upsert — an upsert of a
-/// path that vanished by apply time degrades into a removal there, so the
-/// fallback converges from either direction. Access (reads) and unknown
-/// kinds never change the index.
-fn event_ops(event: &NotifyEvent) -> Vec<(PathBuf, Op)> {
+/// Reduces a notify event to `(path, op, arrived)` triples. Rename kinds
+/// map their two paths to remove-from + upsert-to; a single-path `From`/
+/// `To` half maps accordingly; unknown name modes fall back to upsert — an
+/// upsert of a path that vanished by apply time degrades into a removal
+/// there, so the fallback converges from either direction. Access (reads)
+/// and unknown kinds never change the index.
+///
+/// `arrived` is 反馈轮21: true only where the event says the path showed UP
+/// — a create, or a rename's new side (unknown name modes too, the safe
+/// reading). It is the trigger for walking a directory's subtree: the
+/// children of a moved-in tree report no events of their own. A plain
+/// modify is never an arrival, however many of them a directory gets.
+fn event_ops(event: &NotifyEvent) -> Vec<(PathBuf, Op, bool)> {
     let paths = &event.paths;
     let mut ops = Vec::new();
     match event.kind {
-        EventKind::Create(_) => ops.extend(paths.iter().map(|p| (p.clone(), Op::Upsert))),
-        EventKind::Remove(_) => ops.extend(paths.iter().map(|p| (p.clone(), Op::Remove))),
+        EventKind::Create(_) => ops.extend(paths.iter().map(|p| (p.clone(), Op::Upsert, true))),
+        EventKind::Remove(_) => ops.extend(paths.iter().map(|p| (p.clone(), Op::Remove, false))),
         EventKind::Modify(ModifyKind::Name(mode)) => match mode {
-            RenameMode::From => ops.extend(paths.first().map(|p| (p.clone(), Op::Remove))),
-            RenameMode::To => ops.extend(paths.first().map(|p| (p.clone(), Op::Upsert))),
+            RenameMode::From => ops.extend(paths.first().map(|p| (p.clone(), Op::Remove, false))),
+            RenameMode::To => ops.extend(paths.first().map(|p| (p.clone(), Op::Upsert, true))),
             RenameMode::Both if paths.len() >= 2 => {
-                ops.push((paths[0].clone(), Op::Remove));
-                ops.push((paths[1].clone(), Op::Upsert));
+                ops.push((paths[0].clone(), Op::Remove, false));
+                ops.push((paths[1].clone(), Op::Upsert, true));
             }
-            _ => ops.extend(paths.iter().map(|p| (p.clone(), Op::Upsert))),
+            _ => ops.extend(paths.iter().map(|p| (p.clone(), Op::Upsert, true))),
         },
-        EventKind::Modify(_) => ops.extend(paths.iter().map(|p| (p.clone(), Op::Upsert))),
+        EventKind::Modify(_) => ops.extend(paths.iter().map(|p| (p.clone(), Op::Upsert, false))),
         EventKind::Access(_) | EventKind::Other | EventKind::Any => {}
     }
     ops
@@ -637,6 +676,14 @@ fn apply_batch(ctx: &Ctx, walks: &WalkQueue, pending: &mut BTreeMap<PathBuf, Pen
                 for (path, entry, rec) in &upserts {
                     let segments: Vec<&str> = entry.segments.iter().map(String::as_str).collect();
                     let mut rec = rec.clone();
+                    // 反馈轮21: asked BEFORE the upsert creates the row. A
+                    // directory walks only when it ARRIVED (the event says
+                    // so) or when the index has never heard of it (created
+                    // while nothing watched, first seen through a modify).
+                    let walk_subtree = rec.is_dir
+                        && (entry.arrived
+                            || !crate::store::file_row_exists_on(conn, &segments, &entry.name)
+                                .unwrap_or(true));
                     match crate::store::upsert_file_on(conn, gen, &segments, &mut rec) {
                         Ok(()) => {
                             // A directory arrives as ONE event with no child
@@ -647,8 +694,9 @@ fn apply_batch(ctx: &Ctx, walks: &WalkQueue, pending: &mut BTreeMap<PathBuf, Pen
                             // it). The descendants are indexed by the ASYNC
                             // walker (`WalkQueue`, 2026-11-05 latency fix) —
                             // never in-batch, so one big tree cannot queue
-                            // small ops behind its walk.
-                            if rec.is_dir {
+                            // small ops behind its walk. Not every directory
+                            // upsert: a plain modify is no arrival (反馈轮21).
+                            if walk_subtree {
                                 let mut dir_segments = entry.segments.clone();
                                 dir_segments.push(entry.name.clone());
                                 walks.submit(WalkJob {
@@ -722,10 +770,10 @@ fn apply_batch(ctx: &Ctx, walks: &WalkQueue, pending: &mut BTreeMap<PathBuf, Pen
     }
 }
 
-/// Walks ONE queued directory (the async half of the old in-batch walk,
-/// verbatim discipline): the whole subtree walk runs under the store lock
-/// — a full scan's per-root discipline, so watcher batches queue behind
-/// at most this one walk, never a growing pile — then the walked rows
+/// Walks ONE queued directory (the async half of the old in-batch walk).
+/// Two halves (反馈轮21): the subtree is READ with no lock held, then
+/// committed in one transaction under the store lock — batches queue behind
+/// at most that commit, never behind a disk read. The walked rows then
 /// replay into the hot index under the canonical store→hot pair, the
 /// upserted ids invalidate their cached dimensions, and `FsChanged`
 /// broadcasts so the UI sees the descendants land. Disk truth at walk
@@ -741,47 +789,48 @@ fn walk_one(ctx: &Ctx, walks: &WalkQueue, job: &WalkJob) {
     while ctx.batch_wants_store.load(Ordering::Acquire) && Instant::now() < yield_until {
         std::thread::sleep(Duration::from_millis(2));
     }
-    let mut walked: Vec<FileRecord> = Vec::new();
-    {
-        let mut store = lock_unpoisoned(&ctx.store);
-        let mut store_row = |_store: &Store, walked_row: &FileRecord| {
-            walked.push(walked_row.clone());
-        };
-        let walked_stats = scanner::scan_subtree(
-            &mut store,
-            &job.path,
-            &job.dir_segments,
-            &ctx.roots[job.root_idx],
-            &ctx.matcher,
-            &mut store_row,
-            WALK_ROW_CAP,
+    // Disk half, with NO lock held (反馈轮21): reading a tree — a slow
+    // disk, an antivirus hooking every attribute probe — must not park the
+    // store. Bounded by `WALK_ROW_CAP`; a capped walk logs and defers the
+    // remainder to the next rescan (the tree's own child events index its
+    // active parts anyway).
+    let (walked_stats, walked) = scanner::collect_subtree(
+        &job.path,
+        &job.dir_segments,
+        &ctx.roots[job.root_idx],
+        &ctx.matcher,
+        WALK_ROW_CAP,
+    );
+    if (walked_stats.files + walked_stats.dirs) as usize >= WALK_ROW_CAP {
+        log::warn!(
+            "synso: watcher subtree walk of {:?} capped at {WALK_ROW_CAP} rows — remainder defers to the next rescan",
+            job.path
         );
-        match &walked_stats {
-            Ok(sub) if (sub.files + sub.dirs) as usize >= WALK_ROW_CAP => {
-                log::warn!(
-                    "synso: watcher subtree walk of {:?} capped at {WALK_ROW_CAP} rows — remainder defers to the next rescan",
-                    job.path
-                );
-            }
-            Ok(_) => {}
+    }
+    if walked_stats.errors > 0 {
+        log::warn!(
+            "synso: watcher subtree walk of {:?} skipped {walked_stats:?}",
+            job.path
+        );
+    }
+    // Store half: the whole walk commits as ONE transaction (反馈轮21; it
+    // was one autocommit per row — a WAL sync each — under the lock, the
+    // 5.8s a capped walk used to cost), and comes back as the persisted
+    // rows for the hot replay. All or nothing: a failed commit logs,
+    // indexes nothing of this walk, and leaves the rows to the next rescan.
+    let walked = {
+        let mut store = lock_unpoisoned(&ctx.store);
+        match scanner::commit_subtree(&mut store, walked) {
+            Ok(walked) => walked,
             Err(err) => {
                 log::error!(
                     "synso: watcher subtree walk of {:?} failed: {err}",
                     job.path
-                )
-            }
-        }
-        // `errors > 0` stays a per-walk warn like before (skipped dirs
-        // inside the walk), separate from the cap notice above.
-        if let Ok(sub) = &walked_stats {
-            if sub.errors > 0 {
-                log::warn!(
-                    "synso: watcher subtree walk of {:?} skipped {sub:?}",
-                    job.path
                 );
+                return;
             }
         }
-    }
+    };
     let mut upserted: Vec<FileId> = Vec::with_capacity(walked.len());
     {
         let store = lock_unpoisoned(&ctx.store);
@@ -891,10 +940,19 @@ fn write_unpoisoned<T>(rwlock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T>
 #[cfg(test)]
 mod tests {
     use super::MAX_DEFER;
+    use super::{absorb, apply_batch, EventKind, ModifyKind, NotifyEvent, RenameMode, WalkJob};
     use crate::engine::{Engine, EngineEvent, EngineOptions};
+    use crate::hotindex::HotIndex;
+    use crate::model::FileId;
+    use crate::scanner;
     use crate::store::Store;
+    use crossbeam_channel::Receiver;
+    use notify::event::MetadataKind;
+    use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     /// Fixture tree: `fixture/{readme.md, seed.txt, sub/, docs/{notes.txt,
@@ -1401,6 +1459,89 @@ mod tests {
         // skipped by claim, never re-processed.
         assert_eq!(jobs.len(), 3);
     }
+
+    /// 反馈轮21:自反馈过滤对任何路径拼写都成立。Qt 壳交进来的数据库路径
+    /// 是 `%APPDATA% + "/com.synso.app/synso.db"`——到数据目录为止是本机
+    /// 分隔符,之后是正斜杠;事件路径却全是本机分隔符。按字符串相等比对
+    /// 时一条都命中不了:每次提交都让 `-wal`/`-shm` 变成文件事件,事件再
+    /// 开下一批,应用开着就永远每半秒一个事务、一次刷新。
+    #[test]
+    fn self_feedback_filter_matches_a_mixed_separator_db_path() {
+        let base = Path::new("C:\\")
+            .join("Users")
+            .join("a")
+            .join("AppData")
+            .join("Roaming");
+        let data_dir = base.join("com.synso.app");
+        // Spelled the way the Qt shell hands it over: native separators up
+        // to the data dir, forward slashes from there.
+        let mixed = PathBuf::from(format!("{}/com.synso.app/synso.db", base.display()));
+        // (Compared as TEXT: `Path` equality already treats both
+        // separators alike, which is exactly what the old filter did not.)
+        if mixed.to_string_lossy() == data_dir.join("synso.db").to_string_lossy() {
+            return; // one separator on this platform: nothing to mix
+        }
+        let filter = super::self_feedback_filter(&mixed);
+        for rel in [
+            "synso.db",
+            "synso.db-wal",
+            "synso.db-shm",
+            "synso.db-journal",
+            "logs/synso.log",
+            "logs/synso.log.1",
+            "logs/synso.log.2",
+        ] {
+            let path = data_dir.join(rel);
+            assert!(
+                filter.contains(&super::filter_key(&path)),
+                "the store's own file is filtered however the db path is spelled: {path:?}"
+            );
+        }
+        // Nothing neighbouring is caught by it.
+        for rel in [
+            "synso.db.bak",
+            "other.db-wal",
+            "logs/synso.log.3",
+            "logs/other.log",
+        ] {
+            let path = data_dir.join(rel);
+            assert!(
+                !filter.contains(&super::filter_key(&path)),
+                "{path:?} is not the store's own write"
+            );
+        }
+    }
+
+    /// 反馈轮21:store 自己的写入不能再喂回监听。数据库放在被监听的根
+    /// 之下(全盘扫描时它本来就在里面),路径按 Qt 壳的拼法给:探测文件
+    /// 落地之后,监听必须安静下来——此前的自反馈环让批次永不停止。
+    #[test]
+    fn store_writes_never_feed_back_into_the_watcher() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = write_fixture(tmp.path());
+        let db_path = PathBuf::from(format!("{}/com.synso.app/synso.db", tmp.path().display()));
+        std::fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        // The WHOLE tempdir is watched, database included.
+        let engine = open_engine(&db_path, tmp.path(), Vec::new());
+        scan_once(&engine);
+        engine.start_watcher().unwrap();
+        let rx = engine.subscribe();
+
+        fs::write(root.join("probe.txt"), b"p").unwrap();
+        poll_until(Duration::from_secs(5), || {
+            (search_total(&engine, "probe.txt") == 1).then_some(())
+        });
+        // Everything the probe caused has landed by now (the debounce caps
+        // at MAX_DEFER); what follows may only be other software's noise,
+        // never our own commits.
+        std::thread::sleep(MAX_DEFER + Duration::from_millis(900));
+        while rx.try_recv().is_ok() {}
+        assert!(
+            rx.recv_timeout(Duration::from_millis(2500)).is_err(),
+            "the store's own commits must not open another batch"
+        );
+    }
+
     /// A renamed-in populated tree (zero child events — the walk is the
     /// ONLY thing that can index the descendants) still converges with
     /// walks running off the batch path. Regression guard for the async
@@ -1435,5 +1576,225 @@ mod tests {
             "descendant indexed under the new dir, got {:?}",
             hits[0].path
         );
+    }
+
+    /// A watcher `Ctx` over an already-scanned fixture, plus its walk
+    /// queue: lets a test drive `absorb` + `apply_batch` + `walk_one` by
+    /// hand with synthetic events — deterministic, no OS event timing.
+    fn hand_ctx(tmp: &Path, root: &Path) -> (super::Ctx, Arc<super::WalkQueue>, Receiver<WalkJob>) {
+        let mut store = Store::open(&tmp.join("index.db")).unwrap();
+        scanner::scan(
+            &mut store,
+            &scanner::ScanOptions {
+                roots: vec![root.to_string_lossy().into_owned()],
+                exclusions: Vec::new(),
+                inclusions: Vec::new(),
+            },
+            &|_| {},
+        )
+        .unwrap();
+        let store = Arc::new(std::sync::Mutex::new(store));
+        let hot = Arc::new(std::sync::RwLock::new(
+            HotIndex::load(&super::lock_unpoisoned(&store)).unwrap(),
+        ));
+        let ctx = super::Ctx {
+            hot: Arc::clone(&hot),
+            store: Arc::clone(&store),
+            subscribers: Arc::new(std::sync::Mutex::new(Vec::new())),
+            batch_wants_store: Arc::new(AtomicBool::new(false)),
+            on_upserted_ids: Arc::new(|_ids: &[FileId]| {}),
+            matcher: scanner::build_matcher(&[], &[]).unwrap(),
+            roots: vec![root.to_path_buf()],
+            root_segments: vec![scanner::root_segment(root)],
+            db_filter: Vec::new(),
+        };
+        let (walks, jobs) = super::WalkQueue::new();
+        (ctx, walks, jobs)
+    }
+
+    fn one_event(kind: EventKind, path: PathBuf) -> NotifyEvent {
+        let mut event = NotifyEvent::new(kind);
+        event.paths.push(path);
+        event
+    }
+
+    fn queued_walks(walks: &super::WalkQueue) -> usize {
+        super::lock_unpoisoned(&walks.pending).len()
+    }
+
+    fn hot_epoch(ctx: &super::Ctx) -> u64 {
+        ctx.hot.read().unwrap().epoch()
+    }
+
+    /// 反馈轮21:目录「自己变了」不等于「目录到场」。Windows 在目录里
+    /// 增删条目时也会为目录本身报一个 Modify(它的写入时间动了);此前
+    /// 每个这样的事件都排一次整棵子树重走——桌面 / 临时目录 / 浏览器
+    /// 缓存目录每分钟好几次,每次都在 store 锁内重写前 2000 行(实测
+    /// 5.8 秒),后面的小批次全排在它后面,新建的文件 3~7 秒才进页面。
+    /// 只有「到场」才走:新建、改名进来、原地删了又建,以及索引里从没
+    /// 见过的目录。
+    #[test]
+    fn only_an_arriving_directory_queues_a_subtree_walk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = write_fixture(tmp.path());
+        let (ctx, walks, _jobs) = hand_ctx(tmp.path(), &root);
+        let docs = root.join("docs");
+        let dir_modified = || {
+            [
+                EventKind::Modify(ModifyKind::Metadata(MetadataKind::WriteTime)),
+                EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
+                EventKind::Modify(ModifyKind::Any),
+                EventKind::Modify(ModifyKind::Other),
+            ]
+        };
+
+        // A populated, already indexed directory only changed: its row is
+        // refreshed, its subtree is NOT walked again.
+        for kind in dir_modified() {
+            let before = hot_epoch(&ctx);
+            let mut pending = BTreeMap::new();
+            assert!(absorb(&ctx, one_event(kind, docs.clone()), &mut pending));
+            apply_batch(&ctx, &walks, &mut pending);
+            assert_eq!(
+                queued_walks(&walks),
+                0,
+                "a changed directory is not an arrival ({kind:?})"
+            );
+            assert_ne!(hot_epoch(&ctx), before, "its own row is still refreshed");
+        }
+
+        // An arrival — created, renamed in, removed-then-recreated in the
+        // same window — queues exactly one walk, and a modify that follows
+        // the create inside the window does not erase it.
+        let arrivals: Vec<Vec<NotifyEvent>> = vec![
+            vec![one_event(
+                EventKind::Create(notify::event::CreateKind::Folder),
+                docs.clone(),
+            )],
+            vec![one_event(
+                EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+                docs.clone(),
+            )],
+            vec![
+                one_event(
+                    EventKind::Remove(notify::event::RemoveKind::Folder),
+                    docs.clone(),
+                ),
+                one_event(
+                    EventKind::Create(notify::event::CreateKind::Folder),
+                    docs.clone(),
+                ),
+            ],
+            vec![
+                one_event(
+                    EventKind::Create(notify::event::CreateKind::Folder),
+                    docs.clone(),
+                ),
+                one_event(
+                    EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
+                    docs.clone(),
+                ),
+            ],
+        ];
+        for events in arrivals {
+            let mut pending = BTreeMap::new();
+            for event in events {
+                assert!(absorb(&ctx, event, &mut pending));
+            }
+            apply_batch(&ctx, &walks, &mut pending);
+            assert_eq!(queued_walks(&walks), 1, "an arrival queues its walk");
+            walks.pending.lock().unwrap().clear();
+        }
+
+        // A directory the index has never seen (created while nothing was
+        // watching, first heard of through a plain modify) IS an arrival.
+        fs::create_dir_all(root.join("late_dir").join("inner")).unwrap();
+        let mut pending = BTreeMap::new();
+        assert!(absorb(
+            &ctx,
+            one_event(
+                EventKind::Modify(ModifyKind::Metadata(MetadataKind::WriteTime)),
+                root.join("late_dir"),
+            ),
+            &mut pending
+        ));
+        apply_batch(&ctx, &walks, &mut pending);
+        assert_eq!(
+            queued_walks(&walks),
+            1,
+            "an unknown directory is walked on first sight"
+        );
+    }
+
+    /// 反馈轮21:子树重走 = 先无锁读盘,再一次事务提交,再回放热索引。
+    /// 此前读盘和逐行自动提交一起压在 store 锁内(2000 行实测 5.8 秒,
+    /// 几乎全是每行一次 WAL 同步)。后代必须全部落地到正确的目录链上,
+    /// 并对外广播一次 FsChanged。
+    #[test]
+    fn subtree_walk_lands_every_descendant_and_broadcasts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = write_fixture(tmp.path());
+        let (ctx, walks, jobs) = hand_ctx(tmp.path(), &root);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        super::lock_unpoisoned(&ctx.subscribers).push(tx);
+
+        // Built after the scan: the index has never seen this tree.
+        let tree = root.join("moved_in");
+        fs::create_dir_all(tree.join("a").join("b")).unwrap();
+        fs::write(tree.join("top.txt"), b"t").unwrap();
+        fs::write(tree.join("a").join("mid.txt"), b"m").unwrap();
+        fs::write(tree.join("a").join("b").join("buried.txt"), b"b").unwrap();
+        let mut pending = BTreeMap::new();
+        assert!(absorb(
+            &ctx,
+            one_event(
+                EventKind::Create(notify::event::CreateKind::Folder),
+                tree.clone(),
+            ),
+            &mut pending
+        ));
+        apply_batch(&ctx, &walks, &mut pending);
+
+        let job = jobs.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(walks.claim(&job.path), "the queued walk is claimed once");
+        super::walk_one(&ctx, &walks, &job);
+
+        let hot = ctx.hot.read().unwrap();
+        for rel in [
+            "moved_in",
+            "moved_in/top.txt",
+            "moved_in/a",
+            "moved_in/a/mid.txt",
+            "moved_in/a/b",
+            "moved_in/a/b/buried.txt",
+        ] {
+            let path = format!("fixture/{rel}");
+            assert!(
+                hot.id_of_path(&path).is_some(),
+                "descendant indexed under the new dir: {path:?}"
+            );
+        }
+        drop(hot);
+        let store = super::lock_unpoisoned(&ctx.store);
+        let rows: Vec<String> = store
+            .all_files()
+            .unwrap()
+            .into_iter()
+            .map(|rec| rec.name)
+            .collect();
+        for name in ["top.txt", "mid.txt", "buried.txt"] {
+            assert!(rows.iter().any(|row| row == name), "{name} persisted");
+        }
+        drop(store);
+        // Two broadcasts and no more: the batch that indexed the dir row,
+        // then the walk once its rows landed.
+        let mut broadcasts = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            broadcasts.push(event);
+        }
+        assert_eq!(broadcasts.len(), 2, "one for the batch, one for the walk");
+        assert!(broadcasts
+            .iter()
+            .all(|event| matches!(event, EngineEvent::FsChanged)));
     }
 }

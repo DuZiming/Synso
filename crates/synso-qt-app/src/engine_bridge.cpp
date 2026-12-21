@@ -14,6 +14,8 @@
 #include <QDebug>
 #include <QtConcurrent/QtConcurrent>
 #include <QQuickImageProvider>
+#include <QThread>
+#include <QElapsedTimer>
 #ifdef Q_OS_WIN
 #include <windows.h>
 // 反馈轮16#2:音频解码层。MCI 只认 waveaudio/mpegvideo 设备,ogg/m4a/
@@ -217,11 +219,44 @@ EngineBridge* EngineBridge::instance() {
     return s_instance;
 }
 
+// fs-changed 的节流窗口:一批变更落盘后最多这么久,界面统一刷一次。
+// 监听自身 500ms 静默窗 + 2s 上限,这里再留一点余量让连发的事件并进
+// 同一刷(实测空闲机器 0.4 次/秒、毫秒级突发)。
+static constexpr int kFsDebounceMs = 250;
+static constexpr int kFsDebounceMaxMs = 1500;
+
+// 析构等在飞引擎读取落地的上限:5ms 一拍,最多 60 秒。
+static constexpr int kCloseWaitSpins = 12'000;
+
+// 冒烟/排障日志开关:设了 SYNSO_DEBUG_LOG 才打(空闲时 fs-changed 不断,
+// 默认不多写一行)。
+bool synsoVerboseLog()
+{
+    static const bool on = qEnvironmentVariableIsSet("SYNSO_DEBUG_LOG");
+    return on;
+}
+
 EngineBridge::EngineBridge(QObject* parent) : QObject(parent) {
     s_instance = this;
+    qRegisterMetaType<EngineBridge::IdsRead>("EngineBridge::IdsRead");
+    m_fsTimer = new QTimer(this);
+    m_fsTimer->setSingleShot(true);
+    m_fsTimer->setInterval(kFsDebounceMs);
+    connect(m_fsTimer, &QTimer::timeout, this, &EngineBridge::onFsDebounce);
 }
 
 EngineBridge::~EngineBridge() {
+    // 在飞的异步 id 读取先落地(它们握着引擎句柄和 this):每个工作线程
+    // 开头原子地计数,收尾(含排队回 GUI 线程那一步)之后才减回去,
+    // 所以计数归零即 nobody 再碰 this / 句柄。
+    m_closing.store(true);
+    for (int spin = 0; m_idsInFlight.load() != 0 && spin < kCloseWaitSpins; ++spin) {
+        QThread::msleep(5);
+    }
+    if (m_idsInFlight.load() != 0) {
+        qWarning() << "EngineBridge: closing with" << m_idsInFlight.load()
+                   << "engine read(s) still in flight";
+    }
     audioStop();   // MF 引擎先 Shutdown(退出时不留活动音频管线)
     if (m_handle) {
         synso_engine_close(m_handle);
@@ -237,8 +272,120 @@ void EngineBridge::open(const QString& dbPath) {
         return;
     }
     synso_set_callback(m_handle, &EngineBridge::onRustEvent);
+    // 反馈轮21#1/#3:开监听。此前只有旧的 Tauri 壳调过 start_watcher,
+    // Qt 版从没启动过——扫描之后新增/修改/删除的文件对所有页面都
+    // 不可见,只能重扫。订阅先于启动,第一批事件不会漏。失败不致命
+    //(只是退回「只有扫描才更新」),但要留痕。
+    const int watcherRc = synso_start_watcher(m_handle);
+    if (watcherRc != 0) {
+        qWarning() << "EngineBridge: filesystem watcher failed to start, rc =" << watcherRc
+                   << "- live updates are off until the next scan";
+    }
     refreshStats();
-    qDebug() << "EngineBridge: engine opened";
+    qDebug() << "EngineBridge: engine opened, watcher rc =" << watcherRc;
+}
+
+// ── 反馈轮21#3:实时刷新的 id 读取 ──
+
+EngineBridge::IdsRead EngineBridge::browseIds(const QString& scopeJson, int sortKey,
+                                               bool sortDesc, int offset, int limit,
+                                               int mode, qint64 sinceEpoch,
+                                               qint64 sinceOrder) {
+    IdsRead read;
+    if (!m_handle) return read;
+    const QByteArray scope = scopeJson.toUtf8();
+    qint64 epoch = 0, order = 0;
+    SynsoIdResult r = synso_browse_ids(m_handle, scope.constData(), sortKey,
+                                       sortDesc ? 1 : 0, offset, limit, mode,
+                                       sinceEpoch, sinceOrder, &epoch, &order);
+    if (r.count < 0) {
+        synso_free_id_result(&r);
+        return read;   // valid = false: 顺序没动
+    }
+    read.valid = true;
+    read.total = r.total;
+    read.epoch = epoch;
+    read.orderEpoch = order;
+    read.ids.reserve(r.count);
+    for (int i = 0; i < r.count; ++i) read.ids.push_back(r.ids[i]);
+    synso_free_id_result(&r);
+    return read;
+}
+
+int EngineBridge::browseIdsAsync(const QString& scopeJson, int sortKey,
+                                 bool sortDesc, int offset, int limit, int mode,
+                                 qint64 sinceEpoch, qint64 sinceOrder) {
+    static std::atomic<int> s_ticket{1};
+    const int ticket = s_ticket.fetch_add(1) + 1;
+    if (!m_handle || m_closing.load()) {
+        IdsRead empty;
+        QMetaObject::invokeMethod(this, [this, ticket, empty]() {
+            emit idsReadReady(ticket, empty);
+        }, Qt::QueuedConnection);
+        return ticket;
+    }
+    SynsoEngineHandle* h = m_handle;
+    m_idsInFlight.fetch_add(1);
+    if (m_closing.load()) {
+        // 析构已经越过了等待点:不再排队,直接收摊。
+        m_idsInFlight.fetch_sub(1);
+        return ticket;
+    }
+    (void)QtConcurrent::run([this, h, ticket, scopeJson, sortKey, sortDesc,
+                             offset, limit, mode, sinceEpoch, sinceOrder]() {
+        IdsRead read;
+        qint64 epoch = 0, order = 0;
+        const QByteArray scope = scopeJson.toUtf8();
+        QElapsedTimer t0;
+        t0.start();
+        SynsoIdResult r = synso_browse_ids(h, scope.constData(), sortKey,
+                                           sortDesc ? 1 : 0, offset, limit, mode,
+                                           sinceEpoch, sinceOrder, &epoch, &order);
+        if (synsoVerboseLog()) {
+            qDebug() << "[r21] ids read ticket" << ticket << "mode" << mode
+                     << "valid" << (r.count >= 0) << "rows" << r.count << "total" << r.total
+                     << "took" << t0.elapsed() << "ms";
+        }
+        if (r.count >= 0) {
+            read.valid = true;
+            read.total = r.total;
+            read.epoch = epoch;
+            read.orderEpoch = order;
+            read.ids.reserve(r.count);
+            for (int i = 0; i < r.count; ++i) read.ids.push_back(r.ids[i]);
+        }
+        synso_free_id_result(&r);
+        QMetaObject::invokeMethod(this, [this, ticket, read]() {
+            emit idsReadReady(ticket, read);
+        }, Qt::QueuedConnection);
+        m_idsInFlight.fetch_sub(1);
+    });
+    return ticket;
+}
+
+void EngineBridge::noteFsChanged() {
+    m_fsEvents.fetch_add(1);
+    if (synsoVerboseLog()) qDebug() << "[r21] fs-changed raw event #" << m_fsEvents.load();
+    // 窗口已经开到上限(事件连发不停):现在就交付,不再顺延。
+    if (m_fsTimer->isActive() && m_fsWindow.isValid()
+        && m_fsWindow.elapsed() >= kFsDebounceMaxMs) {
+        m_fsTimer->stop();
+        onFsDebounce();
+        return;
+    }
+    if (!m_fsTimer->isActive()) m_fsWindow.start();
+    m_fsTimer->start();   // 每个事件重新起算:最后一个事件之后 kFsDebounceMs 交付
+}
+
+void EngineBridge::onFsDebounce() {
+    if (synsoVerboseLog()) {
+        qDebug() << "[r21] fs-changed batch delivered after"
+                 << (m_fsWindow.isValid() ? m_fsWindow.elapsed() : 0) << "ms (raw events so far:"
+                 << m_fsEvents.load() << ")";
+    }
+    m_fsWindow.invalidate();
+    refreshStats();
+    emit filesChanged();
 }
 
 SynsoBrowseResult EngineBridge::browse(const QByteArray& scopeJson,
@@ -304,12 +451,18 @@ void EngineBridge::freeString(char* s) {
 
 QString EngineBridge::capacityTreeJson(const QString& rootPath, int depth) {
     if (!m_handle) return QString();
+    QElapsedTimer t0;
+    if (synsoVerboseLog()) t0.start();
     // capacityTree() returns the C-owned buffer's QByteArray shallow
     // copy — copy to QString FIRST, then free the C side.
     char* json = synso_capacity_tree(m_handle, rootPath.toUtf8().constData(), depth);
     if (!json) return QString();
     QString result = QString::fromUtf8(json);
     synso_free_string(json);
+    if (synsoVerboseLog()) {
+        qDebug() << "[r21] capacity tree" << rootPath << "depth" << depth << "chars" << result.size()
+                 << "took" << t0.elapsed() << "ms";
+    }
     return result;
 }
 
@@ -318,18 +471,39 @@ QString EngineBridge::capacityTreeJson(const QString& rootPath, int depth) {
 // 在扫描期间整个冻住:点"开始扫描"后 30 秒内状态栏定时器一触发,
 // 窗口就"未响应"。异步化(同 r15#9 volumeListAsync 的套路):工作
 // 线程取数,结果排队回 GUI 线程再写 m_stats、发 statsChanged。
-// 在飞去重:上一次没回来就跳过(定时器 30s 一跳,堆积无意义)。
+// 反馈轮21:热索引就绪后引擎侧已经不碰 store 锁(文件数/字节数是
+// 热索引计数器,毫秒级);仍留在工作线程,是因为启动时那一次要等
+// 热索引装载完(界面把第一次 statsChanged 当「引擎就绪」)。在飞时
+// 又来的请求记进 m_statsAgain,落地后补跑一次,不再丢。
 void EngineBridge::refreshStats() {
-    if (!m_handle) return;
-    if (m_statsBusy.exchange(true)) return;
+    if (!m_handle || m_closing.load()) return;
+    if (m_statsBusy.exchange(true)) {
+        m_statsAgain.store(true);
+        return;
+    }
+    runStatsRefresh();
+}
+
+void EngineBridge::runStatsRefresh() {
     SynsoEngineHandle* h = m_handle;
+    // 与 browseIdsAsync 同一纪律:工作线程握着引擎句柄和 this,计进
+    // 在飞数,析构等它收尾再关句柄(此前这一路不计——启动后立刻关窗,
+    // 第一次统计还排在热索引装载后面,句柄先关就是退出时在已释放的
+    // 引擎里醒来)。
+    m_idsInFlight.fetch_add(1);
+    if (m_closing.load()) {
+        m_idsInFlight.fetch_sub(1);
+        return;
+    }
     (void)QtConcurrent::run([this, h]() {
         const SynsoLibraryStatsC st = synso_library_stats(h);
         QMetaObject::invokeMethod(this, [this, st]() {
             m_stats = st;
             m_statsBusy.store(false);
             emit statsChanged();
+            if (m_statsAgain.exchange(false)) refreshStats();
         }, Qt::QueuedConnection);
+        m_idsInFlight.fetch_sub(1);
     });
 }
 
@@ -450,14 +624,19 @@ void EngineBridge::onRustEvent(int32_t type, const char* payload) {
         case 1: // scan-finished
             emit obj->scanFinished(
                 json["files"].toInteger(), json["dirs"].toInteger());
-            obj->refreshStats();
+            // 扫描结束 = 热索引整体换新(扫描本身不发 fs-changed):同一
+            // 节流入口走一遍,开着的列表也会对齐到扫描结果。
+            obj->noteFsChanged();
             break;
         case 2: // scan-failed
             // 反馈轮16#5:不再只打日志——上抛信号,QML 给可见反馈
             emit obj->scanFailed(json["message"].toString());
             qWarning() << "Scan failed:" << json["message"].toString();
             break;
-        case 3: // fs-changed (consumed by Rust, shouldn't reach here)
+        case 3: // fs-changed
+            // 反馈轮21#1/#3:此前这里是空的(注释写着「不该到这里」),
+            // 事件到了 Qt 也被丢掉。节流后刷新统计 + 通知列表模型。
+            obj->noteFsChanged();
             break;
         case 5: // dedup-finished
             emit obj->dedupFinished(json["groups"].toInteger());
@@ -488,7 +667,10 @@ QString EngineBridge::totalBytesText() const {
 
 QString EngineBridge::hashPercentText() const {
     if (m_stats.files <= 0) return "—";
-    int pct = static_cast<int>(m_stats.hashed_full * 100 / m_stats.files);
+    // 反馈轮21:哈希计数最多落后文件数一个限速窗口(刚删掉一批文件时
+    // 分子还没重数)——封顶 100%,不出现「删了文件反而超过 100%」。
+    const qint64 hashed = qMin(m_stats.hashed_full, m_stats.files);
+    int pct = static_cast<int>(hashed * 100 / m_stats.files);
     return QString("%1%").arg(pct);
 }
 

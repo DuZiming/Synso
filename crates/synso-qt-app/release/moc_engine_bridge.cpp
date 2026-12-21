@@ -44,6 +44,10 @@ static constexpr auto qt_meta_stringdata_ZN12EngineBridgeE = QtMocHelpers::strin
     "scanFinished",
     "files",
     "dirs",
+    "idsReadReady",
+    "ticket",
+    "EngineBridge::IdsRead",
+    "read",
     "scanProgress",
     "done",
     "total",
@@ -115,104 +119,106 @@ Q_CONSTINIT static const uint qt_meta_data_ZN12EngineBridgeE[] = {
       12,       // revision
        0,       // classname
        0,    0, // classinfo
-      37,   14, // methods
-       8,  329, // properties
+      38,   14, // methods
+       8,  340, // properties
        0,    0, // enums/sets
        0,    0, // constructors
        0,       // flags
-      11,       // signalCount
+      12,       // signalCount
 
  // signals: name, argc, parameters, tag, flags, initial metatype offsets
-       1,    0,  236,    2, 0x06,    9 /* Public */,
-       3,    2,  237,    2, 0x06,   10 /* Public */,
-       6,    2,  242,    2, 0x06,   13 /* Public */,
-       9,    1,  247,    2, 0x06,   16 /* Public */,
-      11,    1,  250,    2, 0x06,   18 /* Public */,
-      13,    0,  253,    2, 0x06,   20 /* Public */,
-      14,    1,  254,    2, 0x06,   21 /* Public */,
-      16,    1,  257,    2, 0x06,   23 /* Public */,
-      18,    0,  260,    2, 0x06,   25 /* Public */,
-      19,    0,  261,    2, 0x06,   26 /* Public */,
-      20,    2,  262,    2, 0x06,   27 /* Public */,
+       1,    0,  242,    2, 0x06,    9 /* Public */,
+       3,    2,  243,    2, 0x06,   10 /* Public */,
+       6,    2,  248,    2, 0x06,   13 /* Public */,
+      10,    2,  253,    2, 0x06,   16 /* Public */,
+      13,    1,  258,    2, 0x06,   19 /* Public */,
+      15,    1,  261,    2, 0x06,   21 /* Public */,
+      17,    0,  264,    2, 0x06,   23 /* Public */,
+      18,    1,  265,    2, 0x06,   24 /* Public */,
+      20,    1,  268,    2, 0x06,   26 /* Public */,
+      22,    0,  271,    2, 0x06,   28 /* Public */,
+      23,    0,  272,    2, 0x06,   29 /* Public */,
+      24,    2,  273,    2, 0x06,   30 /* Public */,
 
  // methods: name, argc, parameters, tag, flags, initial metatype offsets
-      23,    0,  267,    2, 0x02,   30 /* Public */,
-      24,    0,  268,    2, 0x02,   31 /* Public */,
-      25,    1,  269,    2, 0x02,   32 /* Public */,
-      28,    2,  272,    2, 0x02,   34 /* Public */,
-      31,    0,  277,    2, 0x02,   37 /* Public */,
-      32,    0,  278,    2, 0x02,   38 /* Public */,
-      33,    0,  279,    2, 0x02,   39 /* Public */,
-      34,    1,  280,    2, 0x02,   40 /* Public */,
-      35,    3,  283,    2, 0x02,   42 /* Public */,
-      39,    1,  290,    2, 0x02,   46 /* Public */,
-      41,    1,  293,    2, 0x02,   48 /* Public */,
-      42,    1,  296,    2, 0x02,   50 /* Public */,
-      43,    1,  299,    2, 0x02,   52 /* Public */,
-      44,    0,  302,    2, 0x02,   54 /* Public */,
-      45,    0,  303,    2, 0x02,   55 /* Public */,
-      46,    1,  304,    2, 0x02,   56 /* Public */,
-      47,    0,  307,    2, 0x02,   58 /* Public */,
-      48,    1,  308,    2, 0x02,   59 /* Public */,
-      50,    1,  311,    2, 0x02,   61 /* Public */,
-      51,    0,  314,    2, 0x02,   63 /* Public */,
-      52,    0,  315,    2, 0x02,   64 /* Public */,
-      53,    0,  316,    2, 0x02,   65 /* Public */,
-      54,    0,  317,    2, 0x02,   66 /* Public */,
-      55,    2,  318,    2, 0x02,   67 /* Public */,
-      56,    2,  323,    2, 0x02,   70 /* Public */,
-      57,    0,  328,    2, 0x02,   73 /* Public */,
+      27,    0,  278,    2, 0x02,   33 /* Public */,
+      28,    0,  279,    2, 0x02,   34 /* Public */,
+      29,    1,  280,    2, 0x02,   35 /* Public */,
+      32,    2,  283,    2, 0x02,   37 /* Public */,
+      35,    0,  288,    2, 0x02,   40 /* Public */,
+      36,    0,  289,    2, 0x02,   41 /* Public */,
+      37,    0,  290,    2, 0x02,   42 /* Public */,
+      38,    1,  291,    2, 0x02,   43 /* Public */,
+      39,    3,  294,    2, 0x02,   45 /* Public */,
+      43,    1,  301,    2, 0x02,   49 /* Public */,
+      45,    1,  304,    2, 0x02,   51 /* Public */,
+      46,    1,  307,    2, 0x02,   53 /* Public */,
+      47,    1,  310,    2, 0x02,   55 /* Public */,
+      48,    0,  313,    2, 0x02,   57 /* Public */,
+      49,    0,  314,    2, 0x02,   58 /* Public */,
+      50,    1,  315,    2, 0x02,   59 /* Public */,
+      51,    0,  318,    2, 0x02,   61 /* Public */,
+      52,    1,  319,    2, 0x02,   62 /* Public */,
+      54,    1,  322,    2, 0x02,   64 /* Public */,
+      55,    0,  325,    2, 0x02,   66 /* Public */,
+      56,    0,  326,    2, 0x02,   67 /* Public */,
+      57,    0,  327,    2, 0x02,   68 /* Public */,
+      58,    0,  328,    2, 0x02,   69 /* Public */,
+      59,    2,  329,    2, 0x02,   70 /* Public */,
+      60,    2,  334,    2, 0x02,   73 /* Public */,
+      61,    0,  339,    2, 0x02,   76 /* Public */,
 
  // signals: parameters
     QMetaType::Void,
     QMetaType::Void, QMetaType::LongLong, QMetaType::LongLong,    4,    5,
-    QMetaType::Void, QMetaType::LongLong, QMetaType::LongLong,    7,    8,
-    QMetaType::Void, QMetaType::QString,   10,
-    QMetaType::Void, QMetaType::LongLong,   12,
+    QMetaType::Void, QMetaType::Int, 0x80000000 | 8,    7,    9,
+    QMetaType::Void, QMetaType::LongLong, QMetaType::LongLong,   11,   12,
+    QMetaType::Void, QMetaType::QString,   14,
+    QMetaType::Void, QMetaType::LongLong,   16,
     QMetaType::Void,
-    QMetaType::Void, QMetaType::QString,   15,
-    QMetaType::Void, QMetaType::QString,   17,
+    QMetaType::Void, QMetaType::QString,   19,
+    QMetaType::Void, QMetaType::QString,   21,
     QMetaType::Void,
     QMetaType::Void,
-    QMetaType::Void, QMetaType::LongLong, QMetaType::Bool,   21,   22,
+    QMetaType::Void, QMetaType::LongLong, QMetaType::Bool,   25,   26,
 
  // methods: parameters
     QMetaType::Void,
     QMetaType::Void,
-    QMetaType::Int, 0x80000000 | 26,   27,
-    QMetaType::QString, QMetaType::QString, QMetaType::Int,   29,   30,
+    QMetaType::Int, 0x80000000 | 30,   31,
+    QMetaType::QString, QMetaType::QString, QMetaType::Int,   33,   34,
     QMetaType::QString,
     QMetaType::Void,
     QMetaType::QString,
-    QMetaType::Int, QMetaType::QString,   17,
-    QMetaType::Int, QMetaType::QString, QMetaType::QString, QMetaType::QString,   36,   37,   38,
-    QMetaType::QString, QMetaType::QString,   40,
-    QMetaType::Void, QMetaType::LongLong,   21,
-    QMetaType::Void, QMetaType::LongLong,   21,
-    QMetaType::Void, QMetaType::LongLong,   21,
+    QMetaType::Int, QMetaType::QString,   21,
+    QMetaType::Int, QMetaType::QString, QMetaType::QString, QMetaType::QString,   40,   41,   42,
+    QMetaType::QString, QMetaType::QString,   44,
+    QMetaType::Void, QMetaType::LongLong,   25,
+    QMetaType::Void, QMetaType::LongLong,   25,
+    QMetaType::Void, QMetaType::LongLong,   25,
     QMetaType::Void,
-    0x80000000 | 26,
-    0x80000000 | 26, QMetaType::QString,   40,
+    0x80000000 | 30,
+    0x80000000 | 30, QMetaType::QString,   44,
     QMetaType::QString,
-    QMetaType::Void, QMetaType::QObjectStar,   49,
-    QMetaType::Void, QMetaType::QString,   15,
+    QMetaType::Void, QMetaType::QObjectStar,   53,
+    QMetaType::Void, QMetaType::QString,   19,
     QMetaType::Void,
     QMetaType::Bool,
     QMetaType::Void,
     QMetaType::Bool,
-    QMetaType::Void, QMetaType::LongLong, QMetaType::QString,   21,   15,
-    QMetaType::Void, QMetaType::LongLong, QMetaType::QString,   21,   15,
+    QMetaType::Void, QMetaType::LongLong, QMetaType::QString,   25,   19,
+    QMetaType::Void, QMetaType::LongLong, QMetaType::QString,   25,   19,
     QMetaType::Void,
 
  // properties: name, type, flags, notifyId, revision
-      58, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      59, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      60, QMetaType::QString, 0x00015001, uint(0), 0,
-      61, QMetaType::QString, 0x00015001, uint(0), 0,
-      62, QMetaType::QString, 0x00015001, uint(0), 0,
+      62, QMetaType::LongLong, 0x00015001, uint(0), 0,
       63, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      64, QMetaType::LongLong, 0x00015001, uint(0), 0,
-      65, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      64, QMetaType::QString, 0x00015001, uint(0), 0,
+      65, QMetaType::QString, 0x00015001, uint(0), 0,
+      66, QMetaType::QString, 0x00015001, uint(0), 0,
+      67, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      68, QMetaType::LongLong, 0x00015001, uint(0), 0,
+      69, QMetaType::LongLong, 0x00015001, uint(0), 0,
 
        0        // eod
 };
@@ -248,6 +254,10 @@ Q_CONSTINIT const QMetaObject EngineBridge::staticMetaObject = { {
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         QtPrivate::TypeAndForceComplete<qint64, std::false_type>,
         QtPrivate::TypeAndForceComplete<qint64, std::false_type>,
+        // method 'idsReadReady'
+        QtPrivate::TypeAndForceComplete<void, std::false_type>,
+        QtPrivate::TypeAndForceComplete<int, std::false_type>,
+        QtPrivate::TypeAndForceComplete<const EngineBridge::IdsRead &, std::false_type>,
         // method 'scanProgress'
         QtPrivate::TypeAndForceComplete<void, std::false_type>,
         QtPrivate::TypeAndForceComplete<qint64, std::false_type>,
@@ -355,60 +365,61 @@ void EngineBridge::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id
         switch (_id) {
         case 0: _t->statsChanged(); break;
         case 1: _t->scanFinished((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<qint64>>(_a[2]))); break;
-        case 2: _t->scanProgress((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<qint64>>(_a[2]))); break;
-        case 3: _t->scanFailed((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
-        case 4: _t->dedupFinished((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
-        case 5: _t->filesChanged(); break;
-        case 6: _t->audioPlayFailed((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
-        case 7: _t->volumeListReady((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
-        case 8: _t->quickInvoke(); break;
-        case 9: _t->diskMapReady(); break;
-        case 10: _t->videoFrameReady((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<bool>>(_a[2]))); break;
-        case 11: _t->scanStart(); break;
-        case 12: _t->dedupStart(); break;
-        case 13: { int _r = _t->deleteToTrash((*reinterpret_cast< std::add_pointer_t<QList<qint64>>>(_a[1])));
+        case 2: _t->idsReadReady((*reinterpret_cast< std::add_pointer_t<int>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<EngineBridge::IdsRead>>(_a[2]))); break;
+        case 3: _t->scanProgress((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<qint64>>(_a[2]))); break;
+        case 4: _t->scanFailed((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
+        case 5: _t->dedupFinished((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
+        case 6: _t->filesChanged(); break;
+        case 7: _t->audioPlayFailed((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
+        case 8: _t->volumeListReady((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
+        case 9: _t->quickInvoke(); break;
+        case 10: _t->diskMapReady(); break;
+        case 11: _t->videoFrameReady((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<bool>>(_a[2]))); break;
+        case 12: _t->scanStart(); break;
+        case 13: _t->dedupStart(); break;
+        case 14: { int _r = _t->deleteToTrash((*reinterpret_cast< std::add_pointer_t<QList<qint64>>>(_a[1])));
             if (_a[0]) *reinterpret_cast< int*>(_a[0]) = std::move(_r); }  break;
-        case 14: { QString _r = _t->capacityTreeJson((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<int>>(_a[2])));
+        case 15: { QString _r = _t->capacityTreeJson((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<int>>(_a[2])));
             if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
-        case 15: { QString _r = _t->volumeListJson();
+        case 16: { QString _r = _t->volumeListJson();
             if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
-        case 16: _t->volumeListAsync(); break;
-        case 17: { QString _r = _t->settingsGetJson();
+        case 17: _t->volumeListAsync(); break;
+        case 18: { QString _r = _t->settingsGetJson();
             if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
-        case 18: { int _r = _t->settingsSetJson((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
+        case 19: { int _r = _t->settingsSetJson((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
             if (_a[0]) *reinterpret_cast< int*>(_a[0]) = std::move(_r); }  break;
-        case 19: { int _r = _t->applyScanOptions((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[3])));
+        case 20: { int _r = _t->applyScanOptions((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[3])));
             if (_a[0]) *reinterpret_cast< int*>(_a[0]) = std::move(_r); }  break;
-        case 20: { QString _r = _t->parsePreview((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
+        case 21: { QString _r = _t->parsePreview((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
             if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
-        case 21: _t->quickOpen((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
-        case 22: _t->quickReveal((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
-        case 23: _t->quickCopyPath((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
-        case 24: _t->refreshStats(); break;
-        case 25: { QList<qint64> _r = _t->railCountsList();
+        case 22: _t->quickOpen((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
+        case 23: _t->quickReveal((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
+        case 24: _t->quickCopyPath((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1]))); break;
+        case 25: _t->refreshStats(); break;
+        case 26: { QList<qint64> _r = _t->railCountsList();
             if (_a[0]) *reinterpret_cast< QList<qint64>*>(_a[0]) = std::move(_r); }  break;
-        case 26: { QList<qint64> _r = _t->searchCountsList((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
+        case 27: { QList<qint64> _r = _t->searchCountsList((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1])));
             if (_a[0]) *reinterpret_cast< QList<qint64>*>(_a[0]) = std::move(_r); }  break;
-        case 27: { QString _r = _t->diskMapJson();
+        case 28: { QString _r = _t->diskMapJson();
             if (_a[0]) *reinterpret_cast< QString*>(_a[0]) = std::move(_r); }  break;
-        case 28: _t->forceForeground((*reinterpret_cast< std::add_pointer_t<QObject*>>(_a[1]))); break;
-        case 29: _t->audioPlay((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
-        case 30: _t->audioPause(); break;
-        case 31: { bool _r = _t->audioResume();
+        case 29: _t->forceForeground((*reinterpret_cast< std::add_pointer_t<QObject*>>(_a[1]))); break;
+        case 30: _t->audioPlay((*reinterpret_cast< std::add_pointer_t<QString>>(_a[1]))); break;
+        case 31: _t->audioPause(); break;
+        case 32: { bool _r = _t->audioResume();
             if (_a[0]) *reinterpret_cast< bool*>(_a[0]) = std::move(_r); }  break;
-        case 32: _t->audioStop(); break;
-        case 33: { bool _r = _t->audioIsPlaying();
+        case 33: _t->audioStop(); break;
+        case 34: { bool _r = _t->audioIsPlaying();
             if (_a[0]) *reinterpret_cast< bool*>(_a[0]) = std::move(_r); }  break;
-        case 34: _t->videoRequestPoster((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2]))); break;
-        case 35: _t->videoHoverStart((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2]))); break;
-        case 36: _t->videoHoverStop(); break;
+        case 35: _t->videoRequestPoster((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2]))); break;
+        case 36: _t->videoHoverStart((*reinterpret_cast< std::add_pointer_t<qint64>>(_a[1])),(*reinterpret_cast< std::add_pointer_t<QString>>(_a[2]))); break;
+        case 37: _t->videoHoverStop(); break;
         default: ;
         }
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
         switch (_id) {
         default: *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType(); break;
-        case 13:
+        case 14:
             switch (*reinterpret_cast<int*>(_a[1])) {
             default: *reinterpret_cast<QMetaType *>(_a[0]) = QMetaType(); break;
             case 0:
@@ -434,65 +445,72 @@ void EngineBridge::qt_static_metacall(QObject *_o, QMetaObject::Call _c, int _id
             }
         }
         {
+            using _q_method_type = void (EngineBridge::*)(int , const EngineBridge::IdsRead & );
+            if (_q_method_type _q_method = &EngineBridge::idsReadReady; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 2;
+                return;
+            }
+        }
+        {
             using _q_method_type = void (EngineBridge::*)(qint64 , qint64 );
             if (_q_method_type _q_method = &EngineBridge::scanProgress; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
-                *result = 2;
+                *result = 3;
                 return;
             }
         }
         {
             using _q_method_type = void (EngineBridge::*)(const QString & );
             if (_q_method_type _q_method = &EngineBridge::scanFailed; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
-                *result = 3;
+                *result = 4;
                 return;
             }
         }
         {
             using _q_method_type = void (EngineBridge::*)(qint64 );
             if (_q_method_type _q_method = &EngineBridge::dedupFinished; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
-                *result = 4;
+                *result = 5;
                 return;
             }
         }
         {
             using _q_method_type = void (EngineBridge::*)();
             if (_q_method_type _q_method = &EngineBridge::filesChanged; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
-                *result = 5;
-                return;
-            }
-        }
-        {
-            using _q_method_type = void (EngineBridge::*)(const QString & );
-            if (_q_method_type _q_method = &EngineBridge::audioPlayFailed; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
                 *result = 6;
                 return;
             }
         }
         {
             using _q_method_type = void (EngineBridge::*)(const QString & );
-            if (_q_method_type _q_method = &EngineBridge::volumeListReady; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+            if (_q_method_type _q_method = &EngineBridge::audioPlayFailed; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
                 *result = 7;
                 return;
             }
         }
         {
-            using _q_method_type = void (EngineBridge::*)();
-            if (_q_method_type _q_method = &EngineBridge::quickInvoke; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+            using _q_method_type = void (EngineBridge::*)(const QString & );
+            if (_q_method_type _q_method = &EngineBridge::volumeListReady; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
                 *result = 8;
                 return;
             }
         }
         {
             using _q_method_type = void (EngineBridge::*)();
-            if (_q_method_type _q_method = &EngineBridge::diskMapReady; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+            if (_q_method_type _q_method = &EngineBridge::quickInvoke; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
                 *result = 9;
+                return;
+            }
+        }
+        {
+            using _q_method_type = void (EngineBridge::*)();
+            if (_q_method_type _q_method = &EngineBridge::diskMapReady; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
+                *result = 10;
                 return;
             }
         }
         {
             using _q_method_type = void (EngineBridge::*)(qint64 , bool );
             if (_q_method_type _q_method = &EngineBridge::videoFrameReady; *reinterpret_cast<_q_method_type *>(_a[1]) == _q_method) {
-                *result = 10;
+                *result = 11;
                 return;
             }
         }
@@ -532,14 +550,14 @@ int EngineBridge::qt_metacall(QMetaObject::Call _c, int _id, void **_a)
     if (_id < 0)
         return _id;
     if (_c == QMetaObject::InvokeMetaMethod) {
-        if (_id < 37)
+        if (_id < 38)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 37;
+        _id -= 38;
     }
     if (_c == QMetaObject::RegisterMethodArgumentMetaType) {
-        if (_id < 37)
+        if (_id < 38)
             qt_static_metacall(this, _c, _id, _a);
-        _id -= 37;
+        _id -= 38;
     }
     if (_c == QMetaObject::ReadProperty || _c == QMetaObject::WriteProperty
             || _c == QMetaObject::ResetProperty || _c == QMetaObject::BindableProperty
@@ -564,62 +582,69 @@ void EngineBridge::scanFinished(qint64 _t1, qint64 _t2)
 }
 
 // SIGNAL 2
-void EngineBridge::scanProgress(qint64 _t1, qint64 _t2)
+void EngineBridge::idsReadReady(int _t1, const EngineBridge::IdsRead & _t2)
 {
     void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))), const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t2))) };
     QMetaObject::activate(this, &staticMetaObject, 2, _a);
 }
 
 // SIGNAL 3
-void EngineBridge::scanFailed(const QString & _t1)
+void EngineBridge::scanProgress(qint64 _t1, qint64 _t2)
 {
-    void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))) };
+    void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))), const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t2))) };
     QMetaObject::activate(this, &staticMetaObject, 3, _a);
 }
 
 // SIGNAL 4
-void EngineBridge::dedupFinished(qint64 _t1)
+void EngineBridge::scanFailed(const QString & _t1)
 {
     void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))) };
     QMetaObject::activate(this, &staticMetaObject, 4, _a);
 }
 
 // SIGNAL 5
-void EngineBridge::filesChanged()
+void EngineBridge::dedupFinished(qint64 _t1)
 {
-    QMetaObject::activate(this, &staticMetaObject, 5, nullptr);
+    void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))) };
+    QMetaObject::activate(this, &staticMetaObject, 5, _a);
 }
 
 // SIGNAL 6
-void EngineBridge::audioPlayFailed(const QString & _t1)
+void EngineBridge::filesChanged()
 {
-    void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))) };
-    QMetaObject::activate(this, &staticMetaObject, 6, _a);
+    QMetaObject::activate(this, &staticMetaObject, 6, nullptr);
 }
 
 // SIGNAL 7
-void EngineBridge::volumeListReady(const QString & _t1)
+void EngineBridge::audioPlayFailed(const QString & _t1)
 {
     void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))) };
     QMetaObject::activate(this, &staticMetaObject, 7, _a);
 }
 
 // SIGNAL 8
-void EngineBridge::quickInvoke()
+void EngineBridge::volumeListReady(const QString & _t1)
 {
-    QMetaObject::activate(this, &staticMetaObject, 8, nullptr);
+    void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))) };
+    QMetaObject::activate(this, &staticMetaObject, 8, _a);
 }
 
 // SIGNAL 9
-void EngineBridge::diskMapReady()
+void EngineBridge::quickInvoke()
 {
     QMetaObject::activate(this, &staticMetaObject, 9, nullptr);
 }
 
 // SIGNAL 10
+void EngineBridge::diskMapReady()
+{
+    QMetaObject::activate(this, &staticMetaObject, 10, nullptr);
+}
+
+// SIGNAL 11
 void EngineBridge::videoFrameReady(qint64 _t1, bool _t2)
 {
     void *_a[] = { nullptr, const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t1))), const_cast<void*>(reinterpret_cast<const void*>(std::addressof(_t2))) };
-    QMetaObject::activate(this, &staticMetaObject, 10, _a);
+    QMetaObject::activate(this, &staticMetaObject, 11, _a);
 }
 QT_WARNING_POP

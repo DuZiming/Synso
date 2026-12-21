@@ -312,10 +312,52 @@ release\moc_filemodel.cpp: src\filemodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q23utility.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q20utility.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QVector \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvector.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QTimer \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbasictimer.h \
 		synso_ffi.h \
+		src\engine_bridge.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QObject \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QElapsedTimer \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
+		src\video_preview.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\QImage \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qimage.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qtguiglobal.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qtgui-config.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qtguiexports.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qcolor.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qrgb.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qrgba64.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qpaintdevice.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qwindowdefs.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qwindowdefs_win.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qrect.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmargins.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsize.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qpoint.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qpixelformat.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qtransform.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qpolygon.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qregion.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qspan.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q20iterator.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qline.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMutex \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmutex.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdeadlinetimer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtsan_impl.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QStringList \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QThread \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qthread.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QQueue \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qqueue.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QSet \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QPair \
 		release\moc_predefs.h \
 		C:\Qt\6.8.3\msvc2022_64\bin\moc.exe
 	C:\Qt\6.8.3\msvc2022_64\bin\moc.exe $(DEFINES) --compiler-flavor=msvc --include C:/Users/admin/Desktop/Synso/.claude/worktrees/qt-page-features/crates/synso-qt-app/release/moc_predefs.h -IC:/Qt/6.8.3/msvc2022_64/mkspecs/win32-msvc -IC:/Users/admin/Desktop/Synso/.claude/worktrees/qt-page-features/crates/synso-qt-app -IC:/Users/admin/Desktop/Synso/.claude/worktrees/qt-page-features/crates/synso-qt-app/src -IC:/Qt/6.8.3/msvc2022_64/include -IC:/Qt/6.8.3/msvc2022_64/include/QtQuickControls2 -IC:/Qt/6.8.3/msvc2022_64/include/QtQuick -IC:/Qt/6.8.3/msvc2022_64/include/QtOpenGL -IC:/Qt/6.8.3/msvc2022_64/include/QtWidgets -IC:/Qt/6.8.3/msvc2022_64/include/QtGui -IC:/Qt/6.8.3/msvc2022_64/include/QtQmlMeta -IC:/Qt/6.8.3/msvc2022_64/include/QtQmlModels -IC:/Qt/6.8.3/msvc2022_64/include/QtQmlWorkerScript -IC:/Qt/6.8.3/msvc2022_64/include/QtQml -IC:/Qt/6.8.3/msvc2022_64/include/QtQmlIntegration -IC:/Qt/6.8.3/msvc2022_64/include/QtNetwork -IC:/Qt/6.8.3/msvc2022_64/include/QtConcurrent -IC:/Qt/6.8.3/msvc2022_64/include/QtCore -I"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.44.35207\include" -I"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\VS\include" -I"C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\ucrt" -I"C:\Program Files (x86)\Windows Kits\10\\include\10.0.26100.0\\um" -I"C:\Program Files (x86)\Windows Kits\10\\include\10.0.26100.0\\shared" -I"C:\Program Files (x86)\Windows Kits\10\\include\10.0.26100.0\\winrt" -I"C:\Program Files (x86)\Windows Kits\10\\include\10.0.26100.0\\cppwinrt" src\filemodel.h -o release\moc_filemodel.cpp
@@ -424,6 +466,11 @@ release\moc_engine_bridge.cpp: src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbindingstorage.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QTimer \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbasictimer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QElapsedTimer \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
 		synso_ffi.h \
 		src\video_preview.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtGui\QImage \
@@ -453,19 +500,16 @@ release\moc_engine_bridge.cpp: src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMutex \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmutex.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdeadlinetimer.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtsan_impl.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMap \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmap.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata_impl.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qhash.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QStringList \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QThread \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qthread.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QQueue \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qqueue.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QSet \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qset.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qhash.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QPair \
 		release\moc_predefs.h \
 		C:\Qt\6.8.3\msvc2022_64\bin\moc.exe
@@ -742,17 +786,16 @@ release\moc_video_preview.cpp: src\video_preview.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdeadlinetimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtsan_impl.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMap \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmap.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata_impl.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qhash.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QStringList \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QThread \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qthread.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QQueue \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qqueue.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QSet \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qset.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qhash.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QPair \
 		release\moc_predefs.h \
 		C:\Qt\6.8.3\msvc2022_64\bin\moc.exe
@@ -1047,11 +1090,13 @@ release\main.obj: src\main.cpp C:\Qt\6.8.3\msvc2022_64\include\QtWidgets\QApplic
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QFile \
 		src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QElapsedTimer \
 		synso_ffi.h \
 		src\video_preview.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtGui\QImage \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMutex \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMap \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QStringList \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QThread \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QQueue \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qqueue.h \
@@ -1060,6 +1105,8 @@ release\main.obj: src\main.cpp C:\Qt\6.8.3\msvc2022_64\include\QtWidgets\QApplic
 		src\filemodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QAbstractListModel \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qabstractitemmodel.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QVector \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvector.h \
 		src\dedupmodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QJsonArray \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qjsonarray.h \
@@ -1069,8 +1116,7 @@ release\main.obj: src\main.cpp C:\Qt\6.8.3\msvc2022_64\include\QtWidgets\QApplic
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qregularexpression.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\quuid.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QJsonObject \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qjsonobject.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qjsonobject.h
 
 release\filemodel.obj: src\filemodel.cpp src\filemodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QAbstractListModel \
@@ -1190,6 +1236,8 @@ release\filemodel.obj: src\filemodel.cpp src\filemodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q23utility.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\q20utility.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QVector \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvector.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QTimer \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbasictimer.h \
@@ -1197,6 +1245,8 @@ release\filemodel.obj: src\filemodel.cpp src\filemodel.h \
 		src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QObject \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QElapsedTimer \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
 		src\video_preview.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtGui\QImage \
 		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qimage.h \
@@ -1223,9 +1273,9 @@ release\filemodel.obj: src\filemodel.cpp src\filemodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMutex \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmutex.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdeadlinetimer.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtsan_impl.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMap \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QStringList \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QThread \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qthread.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QQueue \
@@ -1342,6 +1392,11 @@ release\engine_bridge.obj: src\engine_bridge.cpp src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbindingstorage.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QTimer \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbasictimer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QElapsedTimer \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
 		synso_ffi.h \
 		src\video_preview.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtGui\QImage \
@@ -1371,19 +1426,16 @@ release\engine_bridge.obj: src\engine_bridge.cpp src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMutex \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmutex.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdeadlinetimer.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtsan_impl.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMap \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmap.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata_impl.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qhash.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QStringList \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QThread \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qthread.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QQueue \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qqueue.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QSet \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qset.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qhash.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QPair \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMetaObject \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QCoreApplication \
@@ -1394,7 +1446,10 @@ release\engine_bridge.obj: src\engine_bridge.cpp src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtextstream.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcontiguouscache.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsharedpointer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsharedpointer_impl.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmap.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata_impl.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvarlengtharray.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcoreapplication_platform.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfuture.h \
@@ -1518,7 +1573,6 @@ release\engine_bridge.obj: src\engine_bridge.cpp src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qapplicationstatic.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qassociativeiterable.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qatomicscopedvaluerollback.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbasictimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbitarray.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbuffer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qbytearraymatcher.h \
@@ -1531,7 +1585,6 @@ release\engine_bridge.obj: src\engine_bridge.cpp src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qchronotimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qproperty.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qpropertyprivate.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcollator.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcommandlineoption.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcommandlineparser.h \
@@ -1543,7 +1596,6 @@ release\engine_bridge.obj: src\engine_bridge.cpp src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qeasingcurve.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfactoryinterface.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfileselector.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QStringList \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfilesystemwatcher.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfuturesynchronizer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfuturewatcher.h \
@@ -1601,10 +1653,10 @@ release\engine_bridge.obj: src\engine_bridge.cpp src\engine_bridge.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtsymbolmacros.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qurlquery.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvarianthash.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QVariant \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvariantlist.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvariantmap.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMap \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvector.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qwaitcondition.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QDeadlineTimer \
@@ -1776,6 +1828,8 @@ release\dedupmodel.obj: src\dedupmodel.cpp src\dedupmodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QObject \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QString \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QElapsedTimer \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
 		synso_ffi.h \
 		src\video_preview.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtGui\QImage \
@@ -1803,9 +1857,8 @@ release\dedupmodel.obj: src\dedupmodel.cpp src\dedupmodel.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMutex \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmutex.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdeadlinetimer.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtsan_impl.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMap \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QStringList \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QThread \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qthread.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QQueue \
@@ -1961,17 +2014,16 @@ release\video_preview.obj: src\video_preview.cpp src\video_preview.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdeadlinetimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qelapsedtimer.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtsan_impl.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QMap \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmap.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata_impl.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QHash \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qhash.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QList \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QStringList \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QThread \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qthread.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QQueue \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qqueue.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QSet \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qset.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qhash.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QPair \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QDir \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qdir.h \
@@ -1986,21 +2038,15 @@ release\video_preview.obj: src\video_preview.cpp src\video_preview.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtextstream.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qcontiguouscache.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsharedpointer.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qsharedpointer_impl.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qmap.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qshareddata_impl.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qvarlengtharray.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfile.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qfileinfo.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qtimezone.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtGui\QPainter \
-		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qpainter.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qpixmap.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qtextoption.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qpen.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qbrush.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qfontinfo.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qfont.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qendian.h \
-		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qfontmetrics.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtCore\QElapsedTimer \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQuick\QQuickImageProvider \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQuick\qquickimageprovider.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQuick\qtquickglobal.h \
@@ -2012,6 +2058,7 @@ release\video_preview.obj: src\video_preview.cpp src\video_preview.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQml\qtqmlexports.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQuick\qtquick-config.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQuick\qtquickexports.h \
+		C:\Qt\6.8.3\msvc2022_64\include\QtGui\qpixmap.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQml\qqmlengine.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtCore\qurl.h \
 		C:\Qt\6.8.3\msvc2022_64\include\QtQml\qjsengine.h \

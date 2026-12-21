@@ -72,7 +72,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
 
-use crate::browse::{self, BrowsePage, BrowseScope, BrowseSort, BrowseSortKey};
+use crate::browse::{self, BrowsePage, BrowseScope, BrowseSort, BrowseSortKey, IdsStamp};
 use crate::dedup::{self, DedupPage, DedupState, DupeGroup, StoredGroup};
 use crate::dimensions::{ColdReader, FileDetail};
 use crate::hotindex::HotIndex;
@@ -435,6 +435,13 @@ pub struct Engine {
     /// The dedicated read-only WAL connection for cold dimension reads —
     /// deliberately NOT behind the store mutex (see `dimensions` docs).
     cold: std::sync::Mutex<ColdReader>,
+    /// 反馈轮21:状态栏取数(`library_stats`)专用的第二条只读连接,与
+    /// 哈希列计数缓存 `hash_counts` 配对。不走 `cold`:那把锁是详情面板
+    /// 的,一次 0.7 秒的全表计数不该让点开文件详情排队。
+    stats_cold: std::sync::Mutex<ColdReader>,
+    /// 反馈轮21:`hashed_first` / `hashed_full` 的上一次计数,连同取数时
+    /// 的 `data_version` 与时刻(规则见 `hash_counts_fresh`)。
+    hash_counts: Mutex<Option<HashCountCache>>,
     /// The send half of the persist thread's keepalive channel. Held
     /// (never sent on) purely so the channel stays connected while the
     /// engine lives: dropping the engine drops the sender, the thread's
@@ -551,6 +558,8 @@ impl Engine {
             settings_cache: Mutex::new(initial_settings.clone()),
             tiers: Arc::new(Mutex::new(TierCache::new(initial_settings.memory_policy()))),
             cold: std::sync::Mutex::new(ColdReader::open(db_path)?),
+            stats_cold: std::sync::Mutex::new(ColdReader::open(db_path)?),
+            hash_counts: Mutex::new(None),
             heat_keepalive: Mutex::new(Some(heat_tx)),
         };
         let browse_cache = Arc::clone(&engine.browse_cache);
@@ -1033,6 +1042,79 @@ impl Engine {
         let hot = read_unpoisoned(&self.hot);
         let sorted = self.browse_cache.get_or_build(&hot, &scope, &sort);
         browse::page_from(&hot, &sorted, offset, limit)
+    }
+
+    /// The live-refresh companion to [`Engine::browse`] (反馈轮21#3): the
+    /// page's row ids and the scope total, nothing else. The UI diffs this
+    /// sequence against the ids it already shows and emits only the
+    /// inserted / removed rows — a `modelReset` per change event tore down
+    /// every delegate and the scroll position with it.
+    ///
+    /// `fresh = true` ignores the sort cache's grace window, so a deleted
+    /// or newly landed file is visible the moment its watcher batch
+    /// applied; the cost is a rebuild when the epoch moved (~100-200ms at
+    /// 1.8M files), so callers drive it off the GUI thread. `fresh =
+    /// false` is the plain cached path. `limit` is clamped to 100_000
+    /// (ids are 8 bytes; one call covers everything a virtualized list
+    /// materializes). The stamp's epochs are read under the SAME hot read
+    /// guard as the ids — never newer than the rows returned.
+    pub fn browse_ids(
+        &self,
+        scope: BrowseScope,
+        sort: BrowseSort,
+        offset: u32,
+        limit: u32,
+        fresh: bool,
+    ) -> IdsStamp {
+        let limit = limit.min(100_000);
+        let hot = read_unpoisoned(&self.hot);
+        let sorted = if fresh {
+            self.browse_cache.get_fresh(&hot, &scope, &sort)
+        } else {
+            self.browse_cache.get_or_build(&hot, &scope, &sort)
+        };
+        let (ids, total) = browse::ids_from(&hot, &sorted, offset, limit);
+        IdsStamp {
+            ids,
+            total,
+            epoch: hot.epoch(),
+            order_epoch: hot.order_epoch(),
+        }
+    }
+
+    /// The polling form of the fresh id read (反馈轮21#3). `seen` is the
+    /// `(epoch, order_epoch)` of the stamp the caller last applied:
+    /// - nothing that can move a row of this sort happened since → `None`,
+    ///   at the cost of one read lock and two integer compares (no sort);
+    /// - otherwise a fresh read, with the stamps to hand back next time.
+    ///
+    /// A size or mtime sort re-seats on a content rewrite, so for those
+    /// any mutation answers; every other sort only answers when the order
+    /// epoch moved (a slot landed or left, or a creation time changed).
+    /// This is what keeps live refresh free on an idle-but-churning
+    /// machine — several change events a second that move no row.
+    pub fn browse_ids_since(
+        &self,
+        scope: BrowseScope,
+        sort: BrowseSort,
+        offset: u32,
+        limit: u32,
+        seen: (u64, u64),
+    ) -> Option<IdsStamp> {
+        let limit = limit.min(100_000);
+        let hot = read_unpoisoned(&self.hot);
+        let order_moved = hot.order_epoch() != seen.1;
+        if !order_moved && (!sort.key.reseat_on_rewrite() || hot.epoch() == seen.0) {
+            return None;
+        }
+        let sorted = self.browse_cache.get_fresh(&hot, &scope, &sort);
+        let (ids, total) = browse::ids_from(&hot, &sorted, offset, limit);
+        Some(IdsStamp {
+            ids,
+            total,
+            epoch: hot.epoch(),
+            order_epoch: hot.order_epoch(),
+        })
     }
 
     /// Matching-file count for `scope` — the rail badges' fast path: an
@@ -1594,10 +1676,13 @@ pub(crate) fn broadcast(subscribers: &Arc<Mutex<Vec<Sender<EngineEvent>>>>, even
 /// time the search recency window is measured against. `pub(crate)`:
 /// the facade's standalone `search_index` uses the same query clock.
 /// Status-bar aggregate (v1 UI plan 1 · Task 4, spec §9): library shape
-/// plus hashing progress. `hashed_first`/`hashed_full` are LIVE store
-/// counts (files whose columns are set — true whatever wrote them:
-/// dedup runs, scans, or a previous database version), so the numbers
-/// are correct on first run against an existing library. `hash_skipped`
+/// plus hashing progress. `hashed_first`/`hashed_full` count the files
+/// whose columns are set — true whatever wrote them: dedup runs, scans,
+/// or a previous database version — so the numbers are correct on first
+/// run against an existing library. 反馈轮21: they are recounted only
+/// when the database moved since the last count AND at least
+/// [`HASH_COUNT_MIN_INTERVAL`] has passed (see [`hash_counts_fresh`]);
+/// every other field is read live on each call. `hash_skipped`
 /// is the CUMULATIVE dedup-run skip tally (locked + placeholder +
 /// recycle + vanished files), persisted in `meta`; `last_scan_at` is
 /// stamped on every successful scan, falling back to the newest indexed
@@ -1624,32 +1709,144 @@ pub struct LibraryStats {
 const META_HASH_SKIP_TOTAL: &str = "hash_skip_total";
 const META_LAST_SCAN_AT: &str = "last_scan_at";
 
+/// 反馈轮21:哈希列计数的缓存条目(见 [`Engine::library_stats`])。
+struct HashCountCache {
+    first: u64,
+    full: u64,
+    /// 取数之后立刻读到的 `PRAGMA data_version`:它变了,说明有别的
+    /// 连接提交过(监听批次 / 扫描 / 哈希落盘)。读失败记 `None`,下一
+    /// 次一律重数——错误不会把缓存钉死。
+    data_version: Option<i64>,
+    at: Instant,
+}
+
+/// 反馈轮21:数据库动过之后,一份哈希计数最少还能继续用多久。重数是
+/// `files` 的一整遍(137 万行约 0.7 秒),而一台「闲着」的机器每分钟也
+/// 要提交好几次(浏览器缓存、日志)——没有这个下限,两个纯展示用的
+/// 数字会让状态栏跟着每个变更事件把全表扫一遍。
+const HASH_COUNT_MIN_INTERVAL: Duration = Duration::from_secs(10);
+
+/// The cache rule behind [`Engine::library_stats`]'s hash counts (反馈轮21):
+/// a count stays served while the database has not moved since it was
+/// taken, and for [`HASH_COUNT_MIN_INTERVAL`] afterwards even if it has.
+/// A database that reads as moved inside that interval is the one case the
+/// numbers lag — two informational counters, at most that interval behind.
+fn hash_counts_fresh(cached: &HashCountCache, data_version: Option<i64>, now: Instant) -> bool {
+    (data_version.is_some() && data_version == cached.data_version)
+        || now.saturating_duration_since(cached.at) < HASH_COUNT_MIN_INTERVAL
+}
+
 impl Engine {
-    /// The status-bar snapshot (see [`LibraryStats`]). Takes the store
-    /// lock briefly (four aggregate SQL counts — a full-table pass at
-    /// 1.8M files, tens of ms in SQLite); call it from a thread-pool
-    /// command, never sync on the main thread.
+    /// The status-bar snapshot (see [`LibraryStats`]).
+    ///
+    /// 反馈轮21:热索引就绪后全程不碰 store 锁。文件数 / 目录数 / 总字节
+    /// 是热索引的 O(1) 计数器,`meta` 的两个计数与哈希列计数走专用的
+    /// 只读连接(WAL,读写互不阻塞)。此前它每次都在 store 锁内跑六遍
+    /// 全表聚合——注释写的是「几十毫秒」,137 万行的真实库上实测 4.3 秒:
+    /// 状态栏 30 秒一跳、每个 fs-changed 批次之后再来一次,监听线程的
+    /// 每一批写入都排在它后面,新建的文件要 2.5~7 秒才进页面。
+    ///
+    /// 热索引尚未就绪(启动装载中)时仍走原来的 store 锁 + SQL:装载线程
+    /// 从头到尾持锁,等这把锁就是等它装完——界面把启动后的第一次
+    /// statsChanged 当「引擎就绪」用,这个次序不能变。
+    ///
+    /// 哈希列计数按 `hash_counts_fresh` 的规则缓存;其余字段每次都是
+    /// 当场读的。可从任何线程调用。
     pub fn library_stats(&self) -> LibraryStats {
-        let store = lock_unpoisoned(&self.store);
-        match store.library_aggregates() {
-            Ok((files, dirs, total_bytes, hashed_first, hashed_full, max_mtime)) => {
-                LibraryStats {
-                    files,
-                    dirs,
-                    total_bytes,
-                    hashed_first,
-                    hashed_full,
-                    hash_skipped: meta_u64(&store, META_HASH_SKIP_TOTAL),
-                    // A real scan stamp wins; libraries scanned before the
-                    // stamp existed fall back to the newest indexed mtime
-                    // (a live proxy for "how fresh is this data") instead
-                    // of reading "—".
-                    last_scan_at: meta_i64_opt(&store, META_LAST_SCAN_AT).or(max_mtime),
+        let hot_shape = {
+            let hot = read_unpoisoned(&self.hot);
+            hot.is_warm().then(|| {
+                (
+                    hot.file_count(),
+                    hot.dir_count(),
+                    hot.total_bytes(),
+                    hot.file_max_mtime(),
+                )
+            })
+        };
+        let (files, dirs, total_bytes, max_mtime, seeded) = match hot_shape {
+            Some((files, dirs, total_bytes, max_mtime)) => {
+                (files, dirs, total_bytes, max_mtime, None)
+            }
+            None => {
+                let store = lock_unpoisoned(&self.store);
+                match store.library_aggregates() {
+                    Ok((files, dirs, total_bytes, hashed_first, hashed_full, max_mtime)) => (
+                        files,
+                        dirs,
+                        total_bytes,
+                        max_mtime,
+                        // 这一遍 SQL 已经把哈希列数出来了:顺手种进缓存,
+                        // 就绪后的第一次取数不用再扫。
+                        Some((hashed_first, hashed_full)),
+                    ),
+                    Err(err) => {
+                        log::error!("synso: library_stats aggregate failed: {err}");
+                        return LibraryStats::default();
+                    }
                 }
             }
+        };
+        let cold = lock_unpoisoned(&self.stats_cold);
+        let (hashed_first, hashed_full) = self.hashed_counts(&cold, seeded);
+        let last_scan_at = match cold.get_meta(META_LAST_SCAN_AT) {
+            Ok(Some(value)) => value.parse().ok(),
+            // A real scan stamp wins; libraries scanned before the stamp
+            // existed fall back to the newest indexed mtime (a live proxy
+            // for "how fresh is this data") instead of reading "—".
+            _ => None,
+        }
+        .or(max_mtime);
+        LibraryStats {
+            files,
+            dirs,
+            total_bytes,
+            hashed_first,
+            hashed_full,
+            hash_skipped: cold
+                .get_meta(META_HASH_SKIP_TOTAL)
+                .ok()
+                .flatten()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0),
+            last_scan_at,
+        }
+    }
+
+    /// The two hash counts for [`Engine::library_stats`], through the
+    /// cache: `seeded` (the startup SQL already counted them) replaces the
+    /// cache outright; otherwise the cache answers while it is fresh
+    /// ([`hash_counts_fresh`]) and a single pass on `cold` refills it.
+    /// A failed recount serves the previous numbers rather than zeroing
+    /// the status bar, and is retried on the next call.
+    fn hashed_counts(&self, cold: &ColdReader, seeded: Option<(u64, u64)>) -> (u64, u64) {
+        let mut cache = lock_unpoisoned(&self.hash_counts);
+        let data_version = cold.data_version().ok();
+        let counted = |first, full| HashCountCache {
+            first,
+            full,
+            data_version,
+            at: Instant::now(),
+        };
+        if let Some((first, full)) = seeded {
+            *cache = Some(counted(first, full));
+            return (first, full);
+        }
+        if let Some(cached) = cache.as_ref() {
+            if hash_counts_fresh(cached, data_version, Instant::now()) {
+                return (cached.first, cached.full);
+            }
+        }
+        match cold.hash_counts() {
+            Ok((first, full)) => {
+                *cache = Some(counted(first, full));
+                (first, full)
+            }
             Err(err) => {
-                log::error!("synso: library_stats aggregate failed: {err}");
-                LibraryStats::default()
+                log::warn!("synso: hashing counts unavailable: {err}");
+                cache
+                    .as_ref()
+                    .map_or((0, 0), |cached| (cached.first, cached.full))
             }
         }
     }
@@ -1683,10 +1880,6 @@ fn meta_u64(store: &Store, key: &str) -> u64 {
         .flatten()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0)
-}
-
-fn meta_i64_opt(store: &Store, key: &str) -> Option<i64> {
-    store.get_meta(key).ok().flatten().and_then(|v| v.parse().ok())
 }
 
 pub(crate) fn unix_now() -> i64 {
@@ -2423,6 +2616,120 @@ mod tests {
         );
     }
 
+    /// 反馈轮21#3: 界面的增量刷新比对的是 id 序列,不是整行 ——
+    /// `browse_ids` 与 `browse` 对同一页给出同一批 id;`fresh = true`
+    /// 时无视排序缓存的 15s 宽限,监听落盘的新增/删除立刻可见。
+    #[test]
+    fn browse_ids_match_browse_and_fresh_sees_watcher_changes_at_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = write_fixture(tmp.path());
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        let (_, files, _) = wait_scan_finished(&rx);
+        assert_eq!(files, 3);
+        let sort = BrowseSort {
+            key: BrowseSortKey::Name,
+            desc: false,
+        };
+        let page = engine.browse(BrowseScope::All, sort, 0, 200);
+        let read = engine.browse_ids(BrowseScope::All, sort, 0, 200, false);
+        let ids = read.ids;
+        assert_eq!(read.total, 3);
+        assert!(
+            read.epoch > 0 && read.order_epoch > 0,
+            "a read carries the index stamps it was taken against"
+        );
+        assert_eq!(
+            ids,
+            page.items.iter().map(|i| i.id).collect::<Vec<_>>(),
+            "the id read and the row read agree on the order"
+        );
+        let tail = engine.browse_ids(BrowseScope::All, sort, 2, 200, false);
+        assert_eq!(tail.ids, vec![ids[2]], "deep offset slices, not skips");
+
+        engine.start_watcher().unwrap();
+        let new_path = root.join("aaa.txt");
+        fs::write(&new_path, b"new").unwrap();
+        wait_until(|| engine.browse_ids(BrowseScope::All, sort, 0, 200, true).total == 4);
+        let read = engine.browse_ids(BrowseScope::All, sort, 0, 200, true);
+        let ids = read.ids;
+        assert_eq!(read.total, 4);
+        let page = engine.browse(BrowseScope::All, sort, 0, 200);
+        assert_eq!(
+            page.items.iter().map(|i| i.id).collect::<Vec<_>>(),
+            ids,
+            "the fresh read installed its vector, so the row read agrees"
+        );
+        assert_eq!(page.items[0].name, "aaa.txt", "name-asc puts it first");
+
+        fs::remove_file(&new_path).unwrap();
+        wait_until(|| engine.browse_ids(BrowseScope::All, sort, 0, 200, true).total == 3);
+        let ids = engine.browse_ids(BrowseScope::All, sort, 0, 200, true).ids;
+        assert_eq!(ids.len(), 3, "the deleted file leaves the order at once");
+    }
+
+    /// 反馈轮21#3: 实时刷新的重排要 ~100-200ms,监听风暴下每拍重排
+    /// 就是后台常驻负载(实测本机空闲 0.4 次/秒变更事件,多数是缓存
+    /// 写入)。顺序纪元让它可跳:只有内容变了(大小/改写时间)时,创建
+    /// 时间序的 id 读取报「未变」;改按修改时间排序则照常重排;新增
+    /// 文件对任何排序都是「变了」。
+    #[test]
+    fn browse_ids_since_skips_rebuild_when_only_metadata_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = write_fixture(tmp.path());
+        let engine = open_engine(&db_path, &root);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        let (_, files, _) = wait_scan_finished(&rx);
+        assert_eq!(files, 3);
+        engine.start_watcher().unwrap();
+
+        let by_ctime = BrowseSort { key: BrowseSortKey::Ctime, desc: true };
+        let by_mtime = BrowseSort { key: BrowseSortKey::Mtime, desc: true };
+        let first = engine
+            .browse_ids_since(BrowseScope::All, by_ctime, 0, 200, (0, 0))
+            .expect("a read with no prior stamp always answers");
+        assert_eq!(first.total, 3);
+        assert_eq!(first.ids.len(), 3);
+        let stamp = (first.epoch, first.order_epoch);
+        assert!(
+            engine.browse_ids_since(BrowseScope::All, by_ctime, 0, 200, stamp).is_none(),
+            "nothing moved since the stamp"
+        );
+
+        // Rewrite one file in place: size + mtime move, creation time does not.
+        fs::write(root.join("docs").join("notes.txt"), b"0123456789 rewritten").unwrap();
+        wait_until(|| {
+            engine.browse_ids_since(BrowseScope::All, by_mtime, 0, 200, stamp).is_some()
+        });
+        assert!(
+            engine.browse_ids_since(BrowseScope::All, by_ctime, 0, 200, stamp).is_none(),
+            "a content rewrite moves no row of the creation-time order"
+        );
+        let mtime_stamp = engine
+            .browse_ids_since(BrowseScope::All, by_mtime, 0, 200, stamp)
+            .expect("mtime order re-sorts on a rewrite");
+        assert_eq!(mtime_stamp.total, 3);
+        assert!(
+            engine
+                .browse_ids_since(BrowseScope::All, by_mtime, 0, 200, (mtime_stamp.epoch, mtime_stamp.order_epoch))
+                .is_none(),
+            "the new stamp settles the mtime order"
+        );
+
+        // A landed file moves every order.
+        fs::write(root.join("aaa.txt"), b"new").unwrap();
+        wait_until(|| {
+            engine
+                .browse_ids_since(BrowseScope::All, by_ctime, 0, 200, stamp)
+                .map(|s| s.total)
+                == Some(4)
+        });
+    }
+
     /// Dropping a root from the live scope purges its index rows
     /// SYNCHRONOUSLY — store, hot index and search lose the removed
     /// root's data without any rescan, the kept root stays intact, and
@@ -2487,6 +2794,56 @@ mod tests {
         assert_eq!(reopened.stats().files, 3);
     }
 
+    /// 反馈轮21:热索引就绪后,状态栏取数不再排队等 store 锁。此前每次
+    /// `library_stats` 都在锁内跑六遍全表聚合(137 万行实测 4.3 秒),
+    /// 状态栏 30 秒一跳、每个 fs-changed 批次之后再来一次——监听线程
+    /// 的每一批写入都得排在它后面,新文件要 2.5~7 秒才进页面。
+    #[test]
+    fn library_stats_serves_a_warm_index_without_the_store_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = write_fixture(tmp.path());
+        let engine = Arc::new(open_engine(&db_path, &root));
+        wait_warm(&engine);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        let (_, files, dirs) = wait_scan_finished(&rx);
+        assert_eq!((files, dirs), (3, 2));
+
+        // The first call may touch whatever it likes (it primes the
+        // hash-count cache); every field must come out right.
+        let primed = engine.library_stats();
+        assert_eq!(
+            (primed.files, primed.dirs, primed.total_bytes),
+            (3, 2, 5 + 10 + 1)
+        );
+        assert!(primed.last_scan_at.is_some());
+
+        // A plain (unscoped) worker thread: the guard below MUST drop
+        // before anyone joins it, or a read that really does wait for the
+        // lock would take the whole test process down with it.
+        let (tx, done) = std::sync::mpsc::channel();
+        let worker = {
+            let engine = Arc::clone(&engine);
+            thread::spawn(move || {
+                let _ = tx.send(engine.library_stats());
+            })
+        };
+        let got = {
+            // Held across the whole read: a running scan, a watcher batch
+            // or the old six-scan aggregate parks the lock this long, and
+            // the status bar must not wait behind any of them.
+            let _held = lock_unpoisoned(&engine.store);
+            done.recv_timeout(Duration::from_secs(5))
+        };
+        let value = got.expect("library_stats must not wait for the store lock");
+        worker.join().unwrap();
+        assert_eq!(
+            value, primed,
+            "a warm index answers from memory, identical to the primed read"
+        );
+    }
+
     /// v1 UI plan 1 · Task 4: the status-bar aggregate over an EMPTY
     /// library — every field zero, `last_scan_at` absent, no panic.
     #[test]
@@ -2544,6 +2901,98 @@ mod tests {
         // A successful scan stamped the time.
         assert!(stats.last_scan_at.is_some());
         assert!(stats.hash_skipped == 0);
+    }
+
+    /// 反馈轮21:哈希列计数带缓存。数据库没动就不重数;动过之后,限速
+    /// 窗口内仍给上一次的数,窗口一过就重数并从此跟上——重数是全表
+    /// 一遍,不能跟着每个变更事件走。
+    #[test]
+    fn library_stats_recounts_hashes_once_the_rate_limit_lapses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("index.db");
+        let root = write_fixture(tmp.path());
+        let engine = Arc::new(open_engine(&db_path, &root));
+        wait_warm(&engine);
+        let rx = engine.subscribe();
+        engine.start_full_scan();
+        let (_, files, dirs) = wait_scan_finished(&rx);
+        assert_eq!((files, dirs), (3, 2));
+        assert_eq!(engine.library_stats().hashed_first, 0, "nothing hashed yet");
+
+        // The hashing pipeline's own write path, through the engine's store.
+        let write_hashes = |first: Option<u64>, full: Option<u64>| {
+            let mut store = lock_unpoisoned(&engine.store);
+            let updates: Vec<crate::store::HashUpdate> = store
+                .all_files()
+                .unwrap()
+                .into_iter()
+                .filter(|rec| !rec.is_dir)
+                .map(|rec| crate::store::HashUpdate {
+                    id: rec.id,
+                    mtime: rec.mtime,
+                    size: rec.size,
+                    hash_first: first,
+                    hash_full: full,
+                })
+                .collect();
+            store.update_file_hashes(&updates).unwrap()
+        };
+        // The cache was filled moments ago: pretend the window has lapsed.
+        let lapse = || {
+            lock_unpoisoned(&engine.hash_counts).as_mut().unwrap().at =
+                Instant::now() - HASH_COUNT_MIN_INTERVAL - Duration::from_secs(1);
+        };
+
+        assert_eq!(write_hashes(Some(11), None), 3);
+        assert_eq!(
+            engine.library_stats().hashed_first, 0,
+            "a moved database is not recounted inside the rate-limit window"
+        );
+        lapse();
+        let stats = engine.library_stats();
+        assert_eq!((stats.hashed_first, stats.hashed_full), (3, 0));
+
+        // A second hash flush: same rule, and the sampling hashes stay.
+        assert_eq!(write_hashes(None, Some(22)), 3);
+        assert_eq!(engine.library_stats().hashed_full, 0);
+        lapse();
+        let stats = engine.library_stats();
+        assert_eq!((stats.hashed_first, stats.hashed_full), (3, 3));
+        assert_eq!((stats.files, stats.dirs, stats.total_bytes), (3, 2, 16));
+    }
+
+    /// The cache rule on its own: still → served; moved inside the window
+    /// → served; moved after it → recounted; an unreadable database stamp
+    /// never pins a stale count.
+    #[test]
+    fn hash_counts_fresh_follows_the_stamp_and_the_window() {
+        let counted = HashCountCache {
+            first: 1,
+            full: 2,
+            data_version: Some(7),
+            at: Instant::now(),
+        };
+        let later = |after: Duration| counted.at + after;
+        assert!(
+            hash_counts_fresh(&counted, Some(7), later(Duration::from_secs(3600))),
+            "an unmoved database keeps its count indefinitely"
+        );
+        assert!(
+            hash_counts_fresh(
+                &counted,
+                Some(8),
+                later(HASH_COUNT_MIN_INTERVAL - Duration::from_millis(1))
+            ),
+            "a moved database is still served inside the window"
+        );
+        assert!(
+            !hash_counts_fresh(&counted, Some(8), later(HASH_COUNT_MIN_INTERVAL)),
+            "a moved database is recounted once the window has lapsed"
+        );
+        assert!(
+            !hash_counts_fresh(&counted, None, later(HASH_COUNT_MIN_INTERVAL)),
+            "an unreadable stamp reads as moved"
+        );
     }
 
     /// Databases scanned before the `last_scan_at` stamp existed (every

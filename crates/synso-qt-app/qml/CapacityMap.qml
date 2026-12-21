@@ -282,6 +282,17 @@ Rectangle {
         scheduleLoad(rootPath);
     }
 
+    // 反馈轮21#1:手动刷新——重取当前根(所选硬盘/目录)的这棵树,
+    // 与进页重载同一口径。数据来自热索引的即时聚合,监听已把删除/新增
+    // 落进索引,重取即对齐。图不自动重画(用户要的就是手动点一下),
+    // 也不挂「文件有变化」之类的提示:全盘监听在一台常开着浏览器、
+    // 杀毒的机器上每秒都有事件,那种提示等于常亮,没有信息量。
+    function refreshInPlace() {
+        if (rootPath === "") { reload(); return; }
+        mapLoading = true;
+        scheduleLoad(rootPath);
+    }
+
     // Node at the end of selectedChain (or the root when nothing is
     // selected) — the right card's data source.
     function selectedNode() {
@@ -439,6 +450,31 @@ Rectangle {
                                 }
                             }
                         }
+                    }
+                }
+
+                // 反馈轮21#1:手动刷新(容量图不自动重画)
+                Rectangle {
+                    id: refreshBtn
+                    Layout.preferredHeight: 26
+                    Layout.preferredWidth: refreshTxt.implicitWidth + 20
+                    radius: 8
+                    color: refreshMa.containsMouse ? "#eef5f2" : "transparent"
+                    border.width: 1
+                    border.color: refreshMa.containsMouse ? "#9cc3b6" : "#dfe5ea"
+                    Text {
+                        id: refreshTxt
+                        anchors.centerIn: parent
+                        text: "\u21bb \u5237\u65b0"
+                        font.pixelSize: 11
+                        color: "#2e8a76"
+                    }
+                    MouseArea {
+                        id: refreshMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.refreshInPlace()
                     }
                 }
             }

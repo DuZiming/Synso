@@ -2,6 +2,8 @@
 #include <QObject>
 #include <QString>
 #include <QList>
+#include <QTimer>
+#include <QElapsedTimer>
 #include <atomic>
 #include "synso_ffi.h"
 #include "video_preview.h"
@@ -53,6 +55,30 @@ public:
     void freeBrowseResult(SynsoBrowseResult* result);
     int64_t* railCounts();
     void freeRailCounts(int64_t* counts);
+
+    // 反馈轮21#3:实时刷新的 id 读取(synso_browse_ids)。IdsRead.valid
+    // 为 false = 「自上次印章以来,没有会让本排序的行换位置的变化」
+    //(mode 2 的廉价回答:一把读锁 + 两次整数比较,不重排)。
+    // mode:0=走缓存(便宜,可能落后一个宽限期;滚动补行用)1=强制新鲜
+    //(epoch 动了就重排,~100-200ms/180 万文件,勿在 GUI 线程调)
+    // 2=轮询:带回上次读到的 sinceEpoch/sinceOrder。
+    struct IdsRead {
+        bool valid = false;
+        QList<qint64> ids;
+        qint64 total = 0;
+        qint64 epoch = 0;
+        qint64 orderEpoch = 0;
+    };
+    IdsRead browseIds(const QString& scopeJson, int sortKey, bool sortDesc,
+                      int offset, int limit, int mode,
+                      qint64 sinceEpoch, qint64 sinceOrder);
+    // 异步版:工作线程读取,结果经 idsReadReady 排队回 GUI 线程。
+    // 返回全局唯一的票号(多个 FileModel 实例各自认领自己的结果)。
+    int browseIdsAsync(const QString& scopeJson, int sortKey, bool sortDesc,
+                       int offset, int limit, int mode,
+                       qint64 sinceEpoch, qint64 sinceOrder);
+    // 收到的原始 fs-changed 事件数(冒烟验证用:确认监听确实在跑)。
+    qint64 fsEventCount() const { return m_fsEvents.load(); }
 
     // Capacity tree (JSON string, caller frees with synso_free_string)
     QByteArray capacityTree(const QString& rootPath, int depth);
@@ -148,6 +174,8 @@ public:
 signals:
     void statsChanged();
     void scanFinished(qint64 files, qint64 dirs);
+    /// 反馈轮21#3:一次异步 id 读取回来(ticket = browseIdsAsync 的返回值)。
+    void idsReadReady(int ticket, const EngineBridge::IdsRead& read);
     void scanProgress(qint64 done, qint64 total);
     /// 反馈轮16#5:扫描失败此前只 qWarning(用户全然不知,还以为点了
     /// 没反应)——补发信号,QML 给出可见的失败文案。
@@ -168,6 +196,13 @@ signals:
 
 private:
     static void onRustEvent(int32_t type, const char* payload);
+    // fs-changed 的节流入口(Rust 事件线程排队过来的 GUI 线程调用)。
+    void noteFsChanged();
+    void onFsDebounce();
+    // 反馈轮21:statsChanged 的补跑——在飞时被请求的那一次不丢。
+    void runStatsRefresh();
+
+private:
 
     SynsoEngineHandle* m_handle = nullptr;
     friend class DedupModel;
@@ -177,6 +212,22 @@ private:
     bool m_diskMapFetched = false;
     // 反馈轮16#5:refreshStats 异步化后的在飞标记(防定时器堆积)
     std::atomic<bool> m_statsBusy{false};
+    // 反馈轮21:在飞期间又来了请求(30 秒定时器撞上 fs-changed 批次、
+    // 启动时第一次取数还没回来)就记一笔,落地后补跑——此前直接丢掉,
+    // 状态栏会停在旧数上直到下一个触发点。
+    std::atomic<bool> m_statsAgain{false};
+    // 反馈轮21#1/#3:fs-changed 节流(实测空闲机器 0.4 次/秒、还有毫秒级
+    // 突发——每个事件都刷一遍界面就是持续抖动)。每个事件都把定时器
+    // 重新拨到 kFsDebounceMs 之后(尾沿):稀疏时一个事件 ~250ms 就到
+    // 页面;连发(一批写入 + 一次子树遍历)合成一刷,但窗口开了
+    // kFsDebounceMaxMs 就立刻交付,不会被持续事件拖住。
+    QTimer* m_fsTimer = nullptr;
+    QElapsedTimer m_fsWindow;
+    std::atomic<qint64> m_fsEvents{0};
+    // 异步 id 读取 / 状态栏统计的在飞计数:析构先等它们落地再关引擎句柄
+    //(否则工作线程握着已释放的句柄收尾 = 退出时崩溃)。
+    std::atomic<int> m_idsInFlight{0};
+    std::atomic<bool> m_closing{false};
     // 反馈轮16#2:Media Foundation 引擎(懒建,Shutdown 后置空重建)
     IMFMediaEngine* m_mfEngine = nullptr;
     // 反馈轮20#2:视频封面/预览(懒建,含工作线程与出图提供者)

@@ -107,6 +107,33 @@ pub extern "C" fn synso_engine_close(handle: *mut EngineHandle) {
 
 // ── Virtual-scrolling browse (core data path) ──
 
+/// Decodes the `scope_json` argument; `None` on null or invalid UTF-8
+/// (callers fall back to the whole library, as `synso_browse` always has).
+fn scope_arg(scope_json: *const c_char) -> Option<BrowseScope> {
+    if scope_json.is_null() {
+        return None;
+    }
+    let s = unsafe { CStr::from_ptr(scope_json) }.to_str().ok()?;
+    Some(parse_scope(s).unwrap_or(BrowseScope::All))
+}
+
+/// Decodes the `(sort_key, sort_desc)` argument pair.
+fn sort_arg(sort_key: i32, sort_desc: i32) -> BrowseSort {
+    let key = match sort_key {
+        -1 => BrowseSortKey::None, // 不排序(反馈轮5#1):natural order
+        0 => BrowseSortKey::Name,
+        1 => BrowseSortKey::Path,
+        2 => BrowseSortKey::Size,
+        3 => BrowseSortKey::Mtime,
+        4 => BrowseSortKey::Ctime, // 创建时间(反馈轮17#2)
+        _ => BrowseSortKey::Path,
+    };
+    BrowseSort {
+        key,
+        desc: sort_desc != 0,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn synso_browse(
     handle: *mut EngineHandle,
@@ -125,34 +152,15 @@ pub extern "C" fn synso_browse(
         return empty;
     }
     let handle = unsafe { &*handle };
+    let scope = scope_arg(scope_json).unwrap_or(BrowseScope::All);
+    let sort = sort_arg(sort_key, sort_desc);
 
-    let scope_str = match unsafe { CStr::from_ptr(scope_json) }.to_str() {
-        Ok(s) => s,
-        Err(_) => return empty,
-    };
-    let scope: BrowseScope = match parse_scope(scope_str) {
-        Some(s) => s,
-        None => BrowseScope::All,
-    };
-
-    let key = match sort_key {
-        -1 => BrowseSortKey::None, // 不排序(反馈轮5#1):natural order
-        0 => BrowseSortKey::Name,
-        1 => BrowseSortKey::Path,
-        2 => BrowseSortKey::Size,
-        3 => BrowseSortKey::Mtime,
-        4 => BrowseSortKey::Ctime, // 创建时间(反馈轮17#2)
-        _ => BrowseSortKey::Path,
-    };
-    let sort = BrowseSort {
-        key,
-        desc: sort_desc != 0,
-    };
-
-    let BrowsePage { items, total } =
-        handle
-            .engine
-            .browse(scope, sort, offset.max(0) as u32, limit.max(0).max(200) as u32);
+    let BrowsePage { items, total } = handle.engine.browse(
+        scope,
+        sort,
+        offset.max(0) as u32,
+        limit.max(0).max(200) as u32,
+    );
 
     let count = items.len();
     let mut c_items: Vec<SynsoFileItem> = items
@@ -214,6 +222,151 @@ pub extern "C" fn synso_free_browse_result(result: *mut SynsoBrowseResult) {
     result.items = std::ptr::null_mut();
     result.count = 0;
     result.total = 0;
+}
+
+// ── Live refresh: id read + filesystem watcher (反馈轮21#1/#3) ──
+
+#[repr(C)]
+pub struct SynsoIdResult {
+    pub ids: *mut i64,
+    pub count: i32,
+    pub total: i64,
+}
+
+/// Same `(scope_json, sort_key, sort_desc)` addressing as `synso_browse`,
+/// but only the page's row ids come back (plus the scope total) — the
+/// live-refresh read the UI diffs against the ids it already shows.
+///
+/// `mode`: 0 = the plain cached path (cheap, may be up to the sort cache's
+/// grace window stale — fine for appending rows while scrolling);
+/// 1 = fresh: rebuilds when the epoch moved (~100-200ms at 1.8M files —
+/// drive it off the GUI thread); 2 = poll: hands the `since_epoch` /
+/// `since_order` stamps of the last read back and answers `count == -1`
+/// (ids null, total 0, stamps untouched) when nothing that can move a
+/// row of this sort happened since — no re-sort at all. Negative stamps
+/// mean "no stamp yet" and always read fresh.
+///
+/// `out_epoch` / `out_order` (nullable) receive the index stamps of a
+/// real read — hand them back on the next poll. Free with
+/// `synso_free_id_result` (a `count == -1` result needs no freeing, but
+/// passing it is harmless).
+#[no_mangle]
+pub extern "C" fn synso_browse_ids(
+    handle: *mut EngineHandle,
+    scope_json: *const c_char,
+    sort_key: i32,
+    sort_desc: i32,
+    offset: i32,
+    limit: i32,
+    mode: i32,
+    since_epoch: i64,
+    since_order: i64,
+    out_epoch: *mut i64,
+    out_order: *mut i64,
+) -> SynsoIdResult {
+    let unchanged = SynsoIdResult {
+        ids: std::ptr::null_mut(),
+        count: -1,
+        total: 0,
+    };
+    if handle.is_null() || scope_json.is_null() {
+        return SynsoIdResult {
+            ids: std::ptr::null_mut(),
+            count: 0,
+            total: 0,
+        };
+    }
+    let Some(scope) = scope_arg(scope_json) else {
+        return SynsoIdResult {
+            ids: std::ptr::null_mut(),
+            count: 0,
+            total: 0,
+        };
+    };
+    let sort = sort_arg(sort_key, sort_desc);
+    let engine = &unsafe { &*handle }.engine;
+    let offset = offset.max(0) as u32;
+    let limit = limit.max(0) as u32;
+
+    let (ids, total, epoch, order) = match mode {
+        1 => {
+            let st = engine.browse_ids(scope, sort, offset, limit, true);
+            (st.ids, st.total, st.epoch, st.order_epoch)
+        }
+        2 => {
+            // No stamp yet: (0, 0) differs from every live stamp pair
+            // (both epochs start at a nonzero global counter), so the
+            // poll reads fresh.
+            let seen = if since_epoch < 0 || since_order < 0 {
+                (0, 0)
+            } else {
+                (since_epoch as u64, since_order as u64)
+            };
+            match engine.browse_ids_since(scope, sort, offset, limit, seen) {
+                Some(stamp) => (stamp.ids, stamp.total, stamp.epoch, stamp.order_epoch),
+                None => return unchanged,
+            }
+        }
+        _ => {
+            let st = engine.browse_ids(scope, sort, offset, limit, false);
+            (st.ids, st.total, st.epoch, st.order_epoch)
+        }
+    };
+
+    // Not a panic hazard: these are plain integer stores (no unwind past
+    // the FFI edge), and null callers pass null.
+    if !out_epoch.is_null() {
+        unsafe { *out_epoch = epoch as i64 };
+    }
+    if !out_order.is_null() {
+        unsafe { *out_order = order as i64 };
+    }
+
+    // Same ownership transfer as synso_browse: a boxed slice is exactly
+    // len long (capacity == length, guaranteed — unlike shrink_to_fit,
+    // which std may skip), then leaked (synso_free_id_result
+    // reconstructs it to drop).
+    let count = ids.len();
+    let ids_ptr = Box::into_raw(ids.into_boxed_slice()) as *mut i64;
+
+    SynsoIdResult {
+        ids: if count == 0 { std::ptr::null_mut() } else { ids_ptr },
+        count: count as i32,
+        total: total as i64,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn synso_free_id_result(result: *mut SynsoIdResult) {
+    if result.is_null() {
+        return;
+    }
+    let result = unsafe { &mut *result };
+    if !result.ids.is_null() && result.count > 0 {
+        let n = result.count as usize;
+        drop(unsafe { Vec::from_raw_parts(result.ids, n, n) });
+    }
+    result.ids = std::ptr::null_mut();
+    result.count = 0;
+    result.total = 0;
+}
+
+/// Starts live filesystem awareness on the engine's scan roots
+/// (ReadDirectoryChangesW, quiet-window batched, applied incrementally to
+/// the store and the hot index, then announced as event type 3). Without
+/// it, files added, changed or deleted after the last scan are invisible
+/// to every page until a rescan — the Qt app never called it. A watcher
+/// already running makes this a no-op (restarts after a scope change are
+/// the engine's own job). `0` ok, `2` engine error, `-1` bad handle.
+#[no_mangle]
+pub extern "C" fn synso_start_watcher(handle: *mut EngineHandle) -> i32 {
+    if handle.is_null() {
+        return -1;
+    }
+    match unsafe { &*handle }.engine.start_watcher() {
+        Ok(()) => 0,
+        Err(_) => 2,
+    }
 }
 
 // ── Search ──

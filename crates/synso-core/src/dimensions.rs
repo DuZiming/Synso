@@ -13,7 +13,7 @@
 
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::model::FileId;
 use crate::Result;
@@ -110,5 +110,41 @@ impl ColdReader {
             ))
         })?;
         Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// The two status-bar hash counts (反馈轮21): non-directory rows whose
+    /// sampling / full-content hash column is set — the same numbers
+    /// `Store::library_aggregates` reports, read on THIS connection so the
+    /// pass never queues behind the writer and never blocks it (WAL). One
+    /// pass over `files` (~0.7s at 1.37M rows), which is why
+    /// `Engine::library_stats` rate-limits it.
+    pub(crate) fn hash_counts(&self) -> Result<(u64, u64)> {
+        let counts = self.conn.query_row(
+            "SELECT COUNT(hash_first), COUNT(hash_full) FROM files WHERE is_dir = 0",
+            [],
+            |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)),
+        )?;
+        Ok(counts)
+    }
+
+    /// One `meta` value as the writer's [`crate::store::Store::get_meta`]
+    /// would read it — a point lookup, for the status bar's counters.
+    pub(crate) fn get_meta(&self, key: &str) -> Result<Option<String>> {
+        let value = self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(value)
+    }
+
+    /// `PRAGMA data_version`: SQLite bumps it on this connection whenever
+    /// ANY OTHER connection commits. A cheap "did the database move since
+    /// I last looked" — O(1), where a real recount is a full table pass.
+    pub(crate) fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
     }
 }

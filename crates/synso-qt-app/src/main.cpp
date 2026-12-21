@@ -66,13 +66,22 @@ int main(int argc, char* argv[]) {
     });
 #endif
 
-    // Debug aid: SYNSO_DEBUG_LOG=<path> redirects stderr (QML warnings,
-    // qDebug) to a file — GUI-subsystem builds send Qt messages to
-    // OutputDebugString by default, invisible without a debugger.
+    // Debug aid: SYNSO_DEBUG_LOG=<path> redirects Qt messages (QML
+    // warnings, qDebug, console.log) to a file — GUI-subsystem builds
+    // send them to OutputDebugString by default, invisible without a
+    // debugger. Every line carries a wall-clock stamp and is flushed at
+    // once (反馈轮21#3:时延分析要靠逐行时间戳;攒批落盘会看不出先后)。
+    // SYNSO_DEBUG_LOG=- keeps the inherited stderr (a pipe from the test
+    // harness): a log file inside a watched folder feeds the very watcher
+    // being measured — each line it writes reopens the engine's batch
+    // window and every probe looks seconds slower than it is.
     if (auto logPath = qEnvironmentVariable("SYNSO_DEBUG_LOG"); !logPath.isEmpty()) {
-        if (freopen(logPath.toUtf8().constData(), "w", stderr)) {
+        if (logPath == QLatin1String("-")
+            || freopen(logPath.toUtf8().constData(), "w", stderr)) {
             qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& msg) {
-                fprintf(stderr, "%s\n", msg.toUtf8().constData());
+                fprintf(stderr, "%s %s\n",
+                        QDateTime::currentDateTime().toString("HH:mm:ss.zzz").toUtf8().constData(),
+                        msg.toUtf8().constData());
                 fflush(stderr);
             });
         }
@@ -88,6 +97,10 @@ int main(int argc, char* argv[]) {
         QString appData = qEnvironmentVariable("APPDATA");
         dbPath = appData + "/com.synso.app/synso.db";
     }
+    // 反馈轮21:交给引擎和设置页的都是本机分隔符的路径。此前拼出来的
+    // 是 `…\Roaming/com.synso.app/synso.db`——正斜杠一路带进引擎的监听
+    // 自反馈过滤(引擎侧已改为不分拼写),设置页的 Database 一行也是混的。
+    dbPath = QDir::toNativeSeparators(dbPath);
     qDebug() << "Database path:" << dbPath;
 
     FileModel fileModel;
@@ -109,6 +122,11 @@ int main(int argc, char* argv[]) {
     // 不用再自动化点开折叠左栏。
     engine.rootContext()->setContextProperty(
         "startScope", qEnvironmentVariable("SYNSO_START_SCOPE"));
+    // 反馈轮21#2:悬停预览的冒烟钩子(SYNSO_SMOKE_HOVER=行号,停留ms,延时ms)
+    // ——自动化环境注不进鼠标输入时(锁屏/会话无输入桌面),由 QML 自己把
+    // 那张卡置为悬停态,走与 MouseArea 同一条路径。
+    engine.rootContext()->setContextProperty(
+        "smokeHover", qEnvironmentVariable("SYNSO_SMOKE_HOVER"));
 
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed,
@@ -176,6 +194,16 @@ int main(int argc, char* argv[]) {
             }
         });
     tray.show();
+
+    // 反馈轮21:自动化退出钩子(SYNSO_SMOKE_QUIT_MS=毫秒)。关窗只收进托盘、
+    // 退出只走托盘菜单,锁屏 / 无输入桌面的会话点不到菜单——到点走与菜单
+    // 「退出 Synso」同一条 QApplication::quit,用来冒烟「带着监听和预览
+    // 正常退出」:exit.log 落 clean exit、不产生 dump。
+    if (auto quitAfter = qEnvironmentVariable("SYNSO_SMOKE_QUIT_MS"); !quitAfter.isEmpty()) {
+        bool ok = false;
+        const int ms = quitAfter.toInt(&ok);
+        if (ok && ms > 0) QTimer::singleShot(ms, &app, &QCoreApplication::quit);
+    }
 
     return app.exec();
 }
